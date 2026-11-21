@@ -1,0 +1,6 @@
+*.epidemic -text
+*.epidemicproj -text
+*.manifest -text
+*.commit -text
+*.image -text
+*.png -text
