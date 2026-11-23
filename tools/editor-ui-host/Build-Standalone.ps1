@@ -47,6 +47,8 @@ if(-not $NativeReady){
 if($UpdateLock){& python "$PSScriptRoot/standalone/lock_platform.py" --update}else{& python "$PSScriptRoot/standalone/lock_platform.py"}
 if($LASTEXITCODE){throw 'Runtime dependency lock/license collection failed'}
 Copy-Item "$PSScriptRoot/standalone/licenses/*" "$productRoot/licenses" -Recurse -Force
+if((Get-FileHash -Algorithm SHA512 -LiteralPath "$PSScriptRoot/resources/epidemic/editor/fonts/NotoSans.ttf").Hash -ne "D9A13F16EA9C7CB2D26DDEF45F9255669E7456CC2B01847658F180D20A2D0540448C5D3B3EE51C3D18663207DE6D12B9C32EDF405BD649196B462257AC364E6D"){throw "Bundled Noto Sans checksum mismatch"}
+Copy-Item -LiteralPath "$PSScriptRoot/resources/epidemic/editor/fonts/OFL.txt" -Destination "$productRoot/licenses/NotoSans-OFL.txt" -Force
 & python "$PSScriptRoot/standalone/expand_jcef_notices.py" "$productRoot/licenses"
 if($LASTEXITCODE){throw 'JCEF/Chromium attribution assembly failed'}
 $retiredNative=Join-Path $productRoot 'native/EpidemicEditorDesktop.exe'

@@ -1,4 +1,5 @@
 #pragma once
+#include "Epidemic/Game/Composition/game_ui.h"
 #include "Epidemic/Game/Composition/graph_host.h"
 #include "Epidemic/Game/Composition/scene_composition.h"
 #include "Epidemic/Runtime/Assets/asset_services.h"
@@ -15,8 +16,8 @@ struct PlayOptions;
 class PlaySession;
 class ProjectFolder;
 using DocumentData = std::variant<composition::SceneCompositionDefinition, comp::PrefabDefinition,
-                                  runtime::graph::GraphDefinition>;
-enum class DocumentKind { Scene, Prefab, Graph };
+                                  runtime::graph::GraphDefinition, composition::ui::Document, composition::ui::Flow>;
+enum class DocumentKind { Scene=0, Prefab=1, Graph=2, UiDocument=3, UiFlow=4 };
 
 // Editor-only metadata. Runtime GraphDefinition remains the semantic authority.
 struct GraphNodePosition {
@@ -86,6 +87,7 @@ struct ProjectDefinition {
     std::vector<ProjectSystem> systems{};
     std::vector<PrefabLink> prefab_links{};
     std::vector<UserSchema> user_schemas{};
+    runtime::AssetId entry_ui{};
 };
 
 struct ProjectSchema {

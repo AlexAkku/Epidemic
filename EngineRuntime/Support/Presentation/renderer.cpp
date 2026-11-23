@@ -1,5 +1,6 @@
 #include "renderer.h"
 #include <d2d1effects.h>
+#include <dwrite_3.h>
 #include <d2d1effects_2.h>
 #include <Epidemic/Runtime/Renderer/renderer_services.h>
 #include <d2d1_1helper.h>
@@ -301,7 +302,7 @@ Renderer::~Renderer() {
     atlas_.Reset();
     blur_.Reset();blurTarget_.Reset();contour_.Reset();contourTarget_.Reset();
     perspective_.Reset();perspectiveTarget_.Reset();
-    brush_.Reset();fonts_.clear();canvas_.Reset();d2dDevice_.Reset();factory_.Reset();
+    ui_fonts_.reset();brush_.Reset();fonts_.clear();canvas_.Reset();d2dDevice_.Reset();factory_.Reset();
     if (swap_) {
         static_cast<void>(swap_->SetFullscreenState(FALSE, nullptr));
         swap_.Reset();
@@ -918,6 +919,33 @@ void Renderer::WarpedSprite(std::string_view name, float x, float y, float size,
     canvas_->DrawImage(deform.Get());
 }
 
+struct Renderer::UiFonts {
+    struct Entry {std::vector<std::byte> bytes;Ptr<IDWriteFontCollection1> collection;std::wstring family;};
+    Ptr<IDWriteFactory5> factory;
+    Ptr<IDWriteInMemoryFontFileLoader> loader;
+    std::map<std::string,Entry> entries;
+    std::size_t bytes=0;
+    ~UiFonts(){entries.clear();if(factory&&loader)factory->UnregisterFontFileLoader(loader.Get());}
+};
+void Renderer::RegisterUiFont(std::string key,std::span<const std::byte> bytes){
+    if(!ui_fonts_){ui_fonts_=std::make_shared<UiFonts>();Check(textFactory_.As(&ui_fonts_->factory),"UI font factory");Check(ui_fonts_->factory->CreateInMemoryFontFileLoader(&ui_fonts_->loader),"UI font loader");Check(ui_fonts_->factory->RegisterFontFileLoader(ui_fonts_->loader.Get()),"UI font loader registration");}
+    if(ui_fonts_->entries.contains(key))return;
+    if(bytes.empty()||bytes.size()>16*1024*1024||ui_fonts_->entries.size()>=32||ui_fonts_->bytes+bytes.size()>64*1024*1024)throw std::runtime_error("ui.font_budget");
+    UiFonts::Entry entry;entry.bytes.assign(bytes.begin(),bytes.end());Ptr<IDWriteFontFile> file;
+    Check(ui_fonts_->loader->CreateInMemoryFontFileReference(ui_fonts_->factory.Get(),entry.bytes.data(),static_cast<UINT32>(entry.bytes.size()),nullptr,&file),"UI font file");
+    BOOL supported=FALSE;DWRITE_FONT_FILE_TYPE type{};DWRITE_FONT_FACE_TYPE face{};UINT32 count=0;Check(file->Analyze(&supported,&type,&face,&count),"UI font analysis");if(!supported||!count||count>64)throw std::runtime_error("ui.font_unsupported");
+    Ptr<IDWriteFontSetBuilder1> builder;Check(ui_fonts_->factory->CreateFontSetBuilder(&builder),"UI font set");Check(builder->AddFontFile(file.Get()),"UI font add");Ptr<IDWriteFontSet> set;Check(builder->CreateFontSet(&set),"UI font seal");Check(ui_fonts_->factory->CreateFontCollectionFromFontSet(set.Get(),&entry.collection),"UI font collection");
+    Ptr<IDWriteFontFamily> family;Check(entry.collection->GetFontFamily(0,&family),"UI font family");Ptr<IDWriteLocalizedStrings> names;Check(family->GetFamilyNames(&names),"UI font names");UINT32 length=0;Check(names->GetStringLength(0,&length),"UI font family length");if(length>256)throw std::runtime_error("ui.font_name_budget");entry.family.resize(static_cast<std::size_t>(length)+1);Check(names->GetString(0,entry.family.data(),length+1),"UI font family name");entry.family.resize(length);
+    ui_fonts_->bytes+=entry.bytes.size();ui_fonts_->entries.emplace(std::move(key),std::move(entry));
+}
+void Renderer::UiText(std::string_view font,std::wstring_view text,float x,float y,float width,float height,float size,unsigned color,float alpha,bool wrap,unsigned alignment,bool ellipsis){
+    if(recording_){commands_.emplace_back([=,this,font=std::string(font),text=std::wstring(text)]{UiText(font,text,x,y,width,height,size,color,alpha,wrap,alignment,ellipsis);});return;}
+    Ptr<IDWriteTextFormat> format;const UiFonts::Entry *entry=nullptr;if(ui_fonts_){const auto at=ui_fonts_->entries.find(std::string(font));if(at!=ui_fonts_->entries.end())entry=&at->second;}
+    Check(textFactory_->CreateTextFormat(entry?entry->family.c_str():L"Segoe UI",entry?entry->collection.Get():nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"ru-ru",&format),"UI text format");
+    Check(format->SetWordWrapping(wrap?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP),"UI wrapping");Check(format->SetTextAlignment(alignment==1?DWRITE_TEXT_ALIGNMENT_CENTER:alignment==2?DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING),"UI alignment");
+    if(ellipsis){DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};Ptr<IDWriteInlineObject> sign;Check(textFactory_->CreateEllipsisTrimmingSign(format.Get(),&sign),"UI ellipsis sign");Check(format->SetTrimming(&trim,sign.Get()),"UI ellipsis");}
+    Ptr<IDWriteTextLayout> layout;Check(textFactory_->CreateTextLayout(text.data(),static_cast<UINT32>(text.size()),format.Get(),std::max(1.f,width),std::max(1.f,height),&layout),"UI text layout");brush_->SetColor(Color(color,alpha*opacity_));canvas_->DrawTextLayout({x,y},layout.Get(),brush_.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
 struct RendererTexture {
     Microsoft::WRL::ComPtr<ID2D1DeviceContext> context;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
@@ -963,6 +991,18 @@ void Renderer::Texture(RendererTexturePtr texture, float x, float y, float width
     
 }
 
+void Renderer::TextureRegion(RendererTexturePtr texture,float x,float y,float width,float height,float sx,float sy,float sw,float sh,float alpha,bool linear,unsigned tint){
+    if(!texture)return;if(recording_){commands_.emplace_back([=,this]{TextureRegion(texture,x,y,width,height,sx,sy,sw,sh,alpha,linear,tint);});return;}
+    if(texture->context.Get()!=canvas_.Get())throw std::runtime_error("ui.foreign_texture");
+    const auto size=texture->bitmap->GetSize();if(sw<=0||sh<=0){sx=sy=0;sw=size.width;sh=size.height;}
+    if(width<=0||height<=0||sx<0||sy<0||sw<=0||sh<=0||sx+sw>size.width||sy+sh>size.height)return;
+    const auto dest=D2D1::RectF(x,y,x+width,y+height),src=D2D1::RectF(sx,sy,sx+sw,sy+sh);
+    if((tint&0xffffff)==0xffffff){canvas_->DrawBitmap(texture->bitmap.Get(),dest,std::clamp(alpha*opacity_,0.f,1.f),linear?D2D1_INTERPOLATION_MODE_LINEAR:D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,&src);return;}
+    Ptr<ID2D1Effect> effect;Check(canvas_->CreateEffect(CLSID_D2D1ColorMatrix,&effect),"UI image tint");effect->SetInput(0,texture->bitmap.Get());
+    const float r=static_cast<float>((tint>>16)&255)/255,g=static_cast<float>((tint>>8)&255)/255,b=static_cast<float>(tint&255)/255;
+    const D2D1_MATRIX_5X4_F matrix={r,0,0,0,0,g,0,0,0,0,b,0,0,0,0,std::clamp(alpha*opacity_,0.f,1.f),0,0,0,0};Check(effect->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX,matrix),"UI tint matrix");
+    D2D1_MATRIX_3X2_F previous;canvas_->GetTransform(&previous);canvas_->SetTransform(D2D1::Matrix3x2F::Translation(-sx,-sy)*D2D1::Matrix3x2F::Scale(width/sw,height/sh)*D2D1::Matrix3x2F::Translation(x,y)*previous);canvas_->DrawImage(effect.Get(),nullptr,&src,linear?D2D1_INTERPOLATION_MODE_LINEAR:D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);canvas_->SetTransform(previous);
+}
 void Renderer::Image(int id, float x, float y, float width, float height, float alpha) {
     if (recording_) {
         commands_.emplace_back([=, this] { Image(id, x, y, width, height, alpha); });

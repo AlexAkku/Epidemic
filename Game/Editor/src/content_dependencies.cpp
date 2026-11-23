@@ -26,6 +26,12 @@ ContentDependencyIndex BuildContentDependencyIndex(const ProjectFolder &project)
     for (const auto &binding : project.SpriteBindings())
         result.references.push_back({binding.texture, binding.prefab, "prefab.sprite", true});
     for (const auto &document : snapshot->definition.documents) {
+        const auto edge=[&](std::uint64_t id,std::string origin){if(id)result.references.push_back({runtime::AssetId{foundation::StringId{id}},document.id,std::move(origin),true});};
+        if(const auto *ui=std::get_if<composition::ui::Document>(&document.data)){
+            for(const auto &w:ui->widgets){edge(w.image,"ui.image");edge(w.font,"ui.font");edge(w.template_document,"ui.template");edge(w.target.asset,"ui.action.prefab");edge(w.appearance.font,"ui.style.font");edge(w.appearance.image,"ui.style.image");}
+            for(const auto &style:ui->styles){edge(style.font,"ui.style.font");edge(style.image,"ui.style.image");}
+        }
+        if(const auto *flow=std::get_if<composition::ui::Flow>(&document.data))for(const auto &screen:flow->screens)edge(screen.document,"ui.flow.screen");
         const auto meta = snapshot->assets->FindById(document.id);
         if (!meta)
             continue;

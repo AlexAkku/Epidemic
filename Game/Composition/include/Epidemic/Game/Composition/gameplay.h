@@ -106,6 +106,7 @@ class Gameplay final {
 
     [[nodiscard]] foundation::Result<std::int64_t> Execute(std::string_view operation, Entity self,
                                                            std::int64_t argument);
+    [[nodiscard]] foundation::Result<Entity> Purchase(Entity self, runtime::AssetId prefab, std::int64_t price);
     [[nodiscard]] foundation::Result<void> Begin(std::uint64_t tick, const Input &input);
     [[nodiscard]] foundation::Result<void> End(bool allow_death_destroy = true);
     void Cancel();
@@ -140,6 +141,7 @@ class Gameplay final {
     std::set<Entity, EntityLess> wave_done_;
     std::map<Entity, std::uint64_t, EntityLess> timers_, cooldowns_, death_destroy_;
     std::set<Entity, EntityLess> dead_, pending_destroy_;
+    std::map<Entity,std::uint64_t,EntityLess> purchases_;
     std::set<std::pair<Entity, Entity>, ContactLess> contacts_;
     bool Alive(Entity entity) const;
     bool Has(Entity entity, std::string_view type) const;

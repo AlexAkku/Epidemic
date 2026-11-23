@@ -388,6 +388,9 @@ PlaySession::Start(std::shared_ptr<const ProjectSnapshot> snapshot, const Projec
             },
             [owner=session.get(),&state](const composition::arena::Event &event){
                 std::uint64_t placement=0;for(const auto &[id,instance]:state.instances)for(const auto &object:instance->Objects())if(object.handle==event.subject)placement=id.Raw();
+                if(event.name=="UiSignal"){
+                    for(const auto &[id,flow]:owner->ui_flows_){(void)id;for(const auto &t:flow.transitions)if(foundation::StringId::FromString(t.event).Raw()==static_cast<std::uint64_t>(event.value)&&owner->ui_events_.size()<256)owner->ui_events_.emplace_back(t.event,placement);}
+                }else if(owner->ui_events_.size()<256)owner->ui_events_.emplace_back(event.name=="Died"?"PlayerDied":event.name,placement);
                 owner->Trace(event.name,0,0,0,std::to_string(event.value));if(!owner->trace_.empty())owner->trace_.back().entity=placement;
                 for(const auto &operation:composition::arena::Operations())if(operation.kind==runtime::graph::Operation::EventEntry&&operation.name==event.name)
                     for(const auto &[id,instance]:state.instances){(void)id;for(const auto &object:instance->Objects())if(object.handle==event.subject&&object.scope->IsAlive())
@@ -479,6 +482,13 @@ PlaySession::Start(std::shared_ptr<const ProjectSnapshot> snapshot, const Projec
             }
         }
         session->impl_->Capture();session->impl_->Refresh();
+        for(const auto &d:state.source->definition.documents){
+            if(const auto *ui=std::get_if<composition::ui::Document>(&d.data))session->ui_documents_.emplace(d.id.Raw(),*ui);
+            if(const auto *flow=std::get_if<composition::ui::Flow>(&d.data))session->ui_flows_.emplace(d.id.Raw(),*flow);
+        }
+        if(state.source->definition.entry_ui.IsValid())Take(session->SetUiFlow(state.source->definition.entry_ui.Raw()));
+        else if(!session->ui_flows_.empty())Take(session->SetUiFlow(session->ui_flows_.begin()->first));
+        session->PublishUi();
         return Result::Success(std::move(session));
     } catch (const Failure &failure) {
         return Result::Failure(failure.error);
@@ -627,6 +637,7 @@ foundation::Result<void> PlaySession::Tick(runtime::GameDuration advance) {
         auto &state = *impl_->runtime;
         Take(state.time.runtime->Skip(advance));
         if(advance.ticks>0)Take(state.gameplay_owner->Begin(static_cast<std::uint64_t>(state.time.clock->Now().ticks),{input_.x,input_.y,input_.attack||input_.pointer_down}));
+        if(advance.ticks>0){auto effects=std::move(ui_effects_);ui_effects_.clear();for(const auto &effect:effects){const auto applied=ApplyUiEffect(effect);ui_session_.Complete(effect,applied?std::string{}:applied.GetError().code);if(!applied)Trace("UiActionRejected",0,0,effect.widget,applied.GetError().code,2);}}
         if(advance.ticks>0&&impl_->fixed_update)Take(impl_->fixed_update(state.context,advance,input_));
         state.components.Synchronize();
         state.behaviors.Synchronize();
@@ -643,6 +654,10 @@ foundation::Result<void> PlaySession::Tick(runtime::GameDuration advance) {
         impl_->Capture();
         impl_->Refresh();
         if (!tick.failures.empty()){phase_=PlayPhase::Failed;Trace("Failed",0,0,0,"editor.play_execution_failed",2);return foundation::Result<void>::Failure(Error("editor.play_execution_failed"));}
+        // All simulation, destruction and component synchronization completed.
+        // RuntimeSnapshot deliberately refuses reads while a tick is in progress.
+        ticking_=false;
+        if(!blocked_activation_)PublishUi();
         return foundation::Result<void>::Success();
     } catch (const Failure &failure) {
         impl_->Refresh();phase_=PlayPhase::Failed;Trace("Failed",0,0,0,failure.error.code,2);
@@ -737,12 +752,12 @@ bool PlaySession::DebugGate(std::uint64_t activation,std::uint64_t graph,const r
 }
 foundation::Result<void> PlaySession::Pause(){
     if(!IsPlaying()||phase_==PlayPhase::Failed)return foundation::Result<void>::Failure(Error("editor.play_inactive"));
-    phase_=PlayPhase::Paused;accumulator_=0;input_={};keys_.clear();Trace("Paused");return foundation::Result<void>::Success();
+    phase_=PlayPhase::Paused;accumulator_=0;input_={};keys_.clear();(void)ui_session_.Signal("GamePaused",ui_documents_,ui_flows_,[this](const auto &b){return ReadUi(b);});if(!blocked_activation_&&ui_session_.Modal(ui_flows_))ui_paused_=true;Trace("Paused");return foundation::Result<void>::Success();
 }
 foundation::Result<void> PlaySession::Resume(){
     if(!IsPlaying()||phase_==PlayPhase::Failed)return foundation::Result<void>::Failure(Error("editor.play_inactive"));
     if(blocked_activation_)debug_nodes_[blocked_activation_]=blocked_node_;
-    blocked_activation_=blocked_node_=0;debug_step_=false;accumulator_=0;phase_=PlayPhase::Running;Trace("Running");return foundation::Result<void>::Success();
+    blocked_activation_=blocked_node_=0;debug_step_=false;accumulator_=0;phase_=PlayPhase::Running;(void)ui_session_.Signal("GameResumed",ui_documents_,ui_flows_,[this](const auto &b){return ReadUi(b);});Trace("Running");return foundation::Result<void>::Success();
 }
 foundation::Result<void> PlaySession::StepTick(){
     if(!IsPlaying()||phase_!=PlayPhase::Paused)return foundation::Result<void>::Failure(Error("editor.play_step_requires_pause"));
@@ -833,6 +848,101 @@ PlayRuntimeSnapshot PlaySession::RuntimeSnapshot() const {
         out.activations.push_back(std::move(activation));
     }
     return out;
+}
+
+
+composition::ui::Value PlaySession::ReadUi(const composition::ui::Binding &source) const {
+    auto binding=source;
+    if(!binding.placement&&!binding.field.starts_with("@graph:")){const auto colon=binding.field.find(':');if(colon!=std::string::npos){const auto descriptor=std::string_view(binding.field).substr(0,colon);std::array<std::uint64_t*,4> fields{&binding.placement,&binding.node,&binding.component,&binding.part};std::size_t start=0;for(std::size_t i=0;i<fields.size();++i){const auto end=i+1==fields.size()?descriptor.size():descriptor.find(',',start);if(end==std::string_view::npos)return {};const auto parsed=std::from_chars(descriptor.data()+start,descriptor.data()+end,*fields[i]);if(parsed.ec!=std::errc{}||parsed.ptr!=descriptor.data()+end)return {};start=end+1;}binding.field=binding.field.substr(colon+1);}}
+
+    composition::ui::Value value;
+    if(binding.field.starts_with("@graph:")){
+        const auto text=std::string_view(binding.field).substr(7);std::uint64_t graph=0;const auto decoded=std::from_chars(text.data(),text.data()+text.size(),graph);if(decoded.ec!=std::errc{}||decoded.ptr!=text.data()+text.size())return {};
+        std::uint64_t latest=0,chosen_scope=0;bool ambiguous=false;
+        for(const auto &activation:ui_publication_.activations){if(activation.graph!=graph)continue;const auto scope=ui_scopes_.find(activation.id);const auto entity=scope==ui_scopes_.end()?0:scope->second;if(binding.placement&&entity!=binding.placement)continue;
+            for(const auto &port:activation.values)if(port.port==binding.part){if(latest&&chosen_scope!=entity)ambiguous=true;if(activation.id<=latest)continue;chosen_scope=entity;latest=activation.id;value.text=port.type=="i64"||port.type=="f64"?port.value:std::string{};const auto number=std::from_chars(value.text.data(),value.text.data()+value.text.size(),value.number,std::chars_format::general);value.available=value.numeric=number.ec==std::errc{}&&number.ptr==value.text.data()+value.text.size()&&std::isfinite(value.number);}}
+        return ambiguous?composition::ui::Value{}:value;
+    }
+
+    for(const auto &entity:ui_publication_.entities) {
+        if(binding.placement&&entity.placement!=binding.placement)continue;
+        if(binding.node&&entity.node!=binding.node)continue;
+        for(const auto &field:entity.fields)if((!binding.component||field.type==binding.component)&&field.part==binding.part&&field.name==binding.field){
+            if(value.available)return {};
+            value.available=field.value!="Unavailable";value.text=field.value;value.boolean=field.value=="true";
+            const auto parsed=std::from_chars(field.value.data(),field.value.data()+field.value.size(),value.number,std::chars_format::general);
+            value.numeric=parsed.ec==std::errc{}&&parsed.ptr==field.value.data()+field.value.size()&&std::isfinite(value.number);
+        }
+    }return value;
+}
+void PlaySession::PublishUi(){
+    if(!IsPlaying())return;
+    ui_publication_=RuntimeSnapshot();ui_scopes_=activation_entities_;++ui_publication_revision_;
+    const auto read=[this](const auto &b){return ReadUi(b);};
+    auto events=std::move(ui_events_);ui_events_.clear();
+    for(const auto &[event,placement]:events)(void)ui_session_.Signal(event,ui_documents_,ui_flows_,read,placement);
+    if(ui_session_.Modal(ui_flows_)&&phase_==PlayPhase::Running){(void)Pause();ui_paused_=true;}
+    else if(!ui_session_.Modal(ui_flows_)&&ui_paused_&&phase_==PlayPhase::Paused){(void)Resume();ui_paused_=false;}
+}
+foundation::Result<void> PlaySession::SetUiFlow(std::uint64_t flow){
+    auto result=ui_session_.Start(flow,ui_flows_);if(!result)return result;ui_events_.emplace_back("GameStarted",0);
+    if(ui_session_.Modal(ui_flows_)){auto paused=Pause();if(!paused)return paused;ui_paused_=true;}
+    return foundation::Result<void>::Success();
+}
+foundation::Result<composition::ui::Frame> PlaySession::UiFrame(){
+    using Frame=composition::ui::Frame;
+    if(!IsPlaying()||ui_documents_.empty()||!ui_session_.FlowId())return foundation::Result<Frame>::Success({});
+    auto frame=ui_session_.Present(ui_documents_,ui_flows_,[this](const auto &b){return ReadUi(b);});
+    if(frame){frame.Value().session=session_id_;frame.Value().tick=ui_publication_.tick;frame.Value().revision=ui_publication_revision_;frame.Value().partial=blocked_activation_!=0;}
+    return frame;
+}
+
+foundation::Result<void> PlaySession::ApplyUiEffect(const composition::ui::Effect &effect){
+    namespace u=composition::ui;using Result=foundation::Result<void>;const auto &target=effect.target;
+    if(target.action==u::Action::Event){
+        foundation::StringId event=foundation::StringId::FromString(target.event);
+        if(target.event.starts_with("event:")){const auto text=std::string_view(target.event).substr(6);std::uint64_t raw=0;const auto parsed=std::from_chars(text.data(),text.data()+text.size(),raw);if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size())return Result::Failure(Error("ui.event_invalid"));event=foundation::StringId{raw};}
+        auto &runtime=*impl_->runtime;const auto instance=runtime.instances.find(epidemic::runtime::SceneNodeId{target.placement});if(instance==runtime.instances.end())return Result::Failure(Error("ui.target_missing"));const auto *root=instance->second->Find(instance->second->Definition()->root.id);if(!root||!root->scope->IsAlive())return Result::Failure(Error("ui.target_missing"));
+        auto sent=runtime.behaviors.SendTo(*root->scope,{event,target.argument});if(!sent)return Result::Failure(sent.GetError());return sent.Value()?Result::Success():Result::Failure(Error("ui.event_unrouted"));
+    }
+    auto &state=*impl_->runtime;const auto placement=effect.write.two_way?effect.write.placement:target.placement;
+    const auto instance=state.instances.find(runtime::SceneNodeId{placement});if(instance==state.instances.end())return Result::Failure(Error("ui.target_missing"));
+    const auto root=std::find_if(instance->second->Objects().begin(),instance->second->Objects().end(),[&](const auto &o){return effect.write.node?o.id.Raw()==effect.write.node:o.id==instance->second->Definition()->root.id;});
+    if(root==instance->second->Objects().end())return Result::Failure(Error("ui.target_missing"));
+    if(target.action==u::Action::Purchase){auto bought=state.gameplay_owner->Purchase(root->handle,runtime::AssetId{foundation::StringId{target.asset}},target.argument);if(!bought)return Result::Failure(bought.GetError());}
+    if(target.action==u::Action::Operation){auto result=state.gameplay_owner->Execute(target.event,root->handle,target.argument);if(!result)return Result::Failure(result.GetError());}
+    if(effect.write.two_way){
+        auto component=state.components.Find(root->entity,gameplay::TypeId{effect.write.component},gameplay::entities::EntityPartId{effect.write.part});
+        if(!component)return Result::Failure(Error("ui.binding_component_missing"));
+        const auto property=foundation::StringId::FromString(effect.write.field);auto previous=state.components.ReadProperty(*component,property);if(!previous)return Result::Failure(previous.GetError());
+        const auto kind=previous.Value().index();if((kind==3&&effect.value.numeric)||(kind!=3&&!effect.value.numeric)||!std::isfinite(effect.value.number)||std::abs(effect.value.number)>1000000)return Result::Failure(Error("ui.binding_type"));
+        comp::PropertyValue value=std::visit([&](const auto &v)->comp::PropertyValue{using T=std::decay_t<decltype(v)>;if constexpr(std::is_same_v<T,std::string>)return effect.value.text;else if constexpr(std::is_same_v<T,bool>)return effect.value.boolean;else return static_cast<T>(effect.value.number);},previous.Value());
+        auto written=state.components.WriteProperty(*component,{property,value});if(!written)return Result::Failure(written.GetError());
+    }
+    return Result::Success();
+}
+
+foundation::Result<composition::ui::Action> PlaySession::UiInput(const composition::ui::Input &input){
+    namespace u=composition::ui;using Result=foundation::Result<u::Action>;
+    if(!IsPlaying())return Result::Failure(Error("ui.session_missing"));
+    auto saved=ui_session_;
+    auto effects=ui_session_.Dispatch(input,ui_documents_,ui_flows_,[this](const auto &b){return ReadUi(b);});
+    if(!effects){ui_session_=std::move(saved);return Result::Failure(effects.GetError());}
+    u::Action returned=u::Action::None;
+    for(const auto &effect:effects.Value()){
+        const auto &target=effect.target;
+        if(target.action==u::Action::Pause){auto r=Pause();if(!r)return Result::Failure(r.GetError());ui_paused_=true;}
+        else if(target.action==u::Action::Resume){auto r=Resume();if(!r)return Result::Failure(r.GetError());ui_paused_=false;}
+        else if(target.action==u::Action::Restart||target.action==u::Action::Quit)returned=target.action;
+        else if(target.action==u::Action::Event||target.action==u::Action::Purchase||target.action==u::Action::Operation||effect.write.two_way){
+            if(phase_!=PlayPhase::Running||ui_effects_.size()>=64){ui_session_=std::move(saved);return Result::Failure(Error("ui.action_requires_running_or_budget"));}
+            ui_effects_.push_back(effect);
+        }
+
+    }
+    if(ui_session_.Modal(ui_flows_)){if(phase_==PlayPhase::Running){auto r=Pause();if(!r)return Result::Failure(r.GetError());ui_paused_=true;}}
+    else if(ui_paused_&&phase_==PlayPhase::Paused){auto r=Resume();if(!r)return Result::Failure(r.GetError());ui_paused_=false;}
+    return Result::Success(returned);
 }
 
 } // namespace epidemic::game::editor

@@ -6,6 +6,8 @@ struct RegisterUserSchema {
     runtime::AssetId document{}; // Existing project identity; registry metadata is project-owned.
     std::vector<UserSchema> schemas;
 };
+struct ReplaceUiDocument { runtime::AssetId document; composition::ui::Document value; };
+struct ReplaceUiFlow { runtime::AssetId document; composition::ui::Flow value; };
 struct CreateDocument {
     EditorDocument document;
 };
@@ -31,6 +33,7 @@ struct RenameDocument {
     std::string name;
 };
 
+struct SetEntryUiFlow { runtime::AssetId document; };
 struct SetEntryScene {
     runtime::AssetId document;
 };
@@ -197,7 +200,7 @@ struct SetParameterOverride {
 };
 
 using Command =
-    std::variant<RegisterUserSchema, CreateDocument, DeleteDocument, DuplicateDocument, DiscardDocument, RenameDocument, SetEntryScene, EditSystem, EditPrefabLink,
+    std::variant<SetEntryUiFlow, ReplaceUiDocument, ReplaceUiFlow, RegisterUserSchema, CreateDocument, DeleteDocument, DuplicateDocument, DiscardDocument, RenameDocument, SetEntryScene, EditSystem, EditPrefabLink,
                  AddEntity, DeleteEntity, ReparentPrefabNode, SetComponent, DeleteComponent, SetProperty, SetBehavior,
                  DeleteBehavior, AddGraphNode, DeleteGraphNode, ConnectPorts, DisconnectPorts, MoveGraphNode, SetGraphNodeSettings, SetGraphPortDefault,
                  AddSceneNode, DeleteSceneNode, SetSceneParent, RenameSceneNode, OrderSceneNode, SetSceneTransform, PlacePrefab,

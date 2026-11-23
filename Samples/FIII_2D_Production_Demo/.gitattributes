@@ -4,3 +4,5 @@
 *.commit -text
 *.image -text
 *.png -text
+*.ttf binary
+Licenses/NotoSans-OFL.txt binary

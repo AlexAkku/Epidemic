@@ -6,7 +6,7 @@
 
 `EngineRuntime/Support/Presentation/renderer.cpp/.h` — настоящий Windows D3D11/DXGI/D2D/DirectWrite backend, связанный с Runtime Renderer через FrameDriver. Есть CreateTexture/Texture, Sprite, Text/Paragraph, transforms, opacity, rectangular clipping и capture; texture lifetime удерживается recorded commands. `tools/editor-ui-host/native_viewport.cpp`, `ScenePreview` и JNI/JAWT обслуживают отдельные native surfaces. Нельзя создавать параллельный GPU renderer в Swing/JS или переносить D3D calls в Bridge callback.
 
-Сегодня Texture рисует всю текстуру; native ScenePreview загружает thumbnail полного cooked image, без UV rect в PreviewSprite. PlaySprite валидирует region и возвращает bounds, но это ещё не доказывает crop при рисовании Game View. CPU ExtractPbgra/ComposeAtlasPbgra проверены отдельно; named Sprite использует собственный atlas helper. Единый authored layer/region/material/UI contract не реализован. Text использует системный Segoe UI и cache size/weight; наличия DirectWrite недостаточно для portable Font Asset, fallback/license/IME или UI layout. Отсутствующую передачу UV нужно закрыть в F-III.2 до квалификации sheets/animation.
+На baseline F-III.0 Texture рисовал всю текстуру; native ScenePreview загружает thumbnail полного cooked image, без UV rect в PreviewSprite. PlaySprite валидирует region и возвращает bounds, но это ещё не доказывает crop при рисовании Game View. CPU ExtractPbgra/ComposeAtlasPbgra проверены отдельно; named Sprite использует собственный atlas helper. Единый authored layer/region/material/UI contract не реализован. Text использует системный Segoe UI и cache size/weight; наличия DirectWrite недостаточно для portable Font Asset, fallback/license/IME или UI layout. Отсутствующую передачу UV нужно закрыть в F-III.2 до квалификации sheets/animation.
 
 ## Выбранный общий draw contract
 
@@ -33,3 +33,7 @@ IPC envelope v4 сохраняется. Small DTO сообщают IDs, revision
 ## Проверки при реализации
 
 До широкого F-III.1 batch: один native widget bound→draw→hit-test→action с committed publication, focus/blur и Save/Open. F-III.2: один layer с UV/tint и portable font, реальный animation frame change, texture reimport/lease release. Затем Scene/Game parity, clipping/order, 100/150% DPI, resize/independent HWND, renderer dispose и Export parity. Нынешний smoke проверяет существующий Game View, не эти будущие функции.
+
+## Реализованный UI slice F-III.1
+
+Native `composition::ui::Frame` с version/source IDs, bounds/clip/style/text/resources — UI slice выбранного draw contract. `GameUiPresenter` использует существующий Renderer в Canvas и Game View. Добавлены TextureRegion/tint/9-slice и DirectWrite in-memory collections с реальными imported TTF/OTF bytes. Source hash/cooked key, font/image bounds и budgets валидируются; bundled Noto Sans имеет SHA512/OFL и offline package path. Layout, hit test, popup, focus и gameplay dispatch не перенесены в Swing/JS. Общий world DrawList2D/layers/animation/material slice остаётся F-III.2; отдельный Windows runner и parity — F-III.3–4. Фактическая квалификация и ограничения: [отчёт](FIII1_REPORT.md).

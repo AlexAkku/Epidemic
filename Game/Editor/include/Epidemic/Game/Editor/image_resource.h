@@ -13,6 +13,8 @@
 namespace epidemic::game::editor {
 // Recipe v1 is intentionally bounded: sRGB, PBGRA8, top-down, clamp, nearest,
 // no mipmaps/trim; pivot and world scale belong to Sprite authoring (P04.3b).
+[[nodiscard]] foundation::Result<std::vector<std::byte>> ReadCookedFont(const std::filesystem::path &root,std::string_view key);
+
 struct ImagePayload final : runtime::IResourcePayload {
     DecodedPng image;
 

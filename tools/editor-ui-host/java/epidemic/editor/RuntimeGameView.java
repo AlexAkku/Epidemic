@@ -20,6 +20,11 @@ public final class RuntimeGameView extends JPanel {
     private final UiPanels.RuntimeCommand commands;
     private Bridge.RuntimeSession runtime=Bridge.RuntimeSession.empty();
     private boolean refreshing,pointerDown,pointerSending;
+    private GameUiInputRouter uiInput;
+    private java.util.function.Function<String[],java.util.concurrent.CompletableFuture<Bridge.Reply>> uiCommands=args->java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("UI runtime unavailable"));
+    public void gameUiCommands(java.util.function.Function<String[],java.util.concurrent.CompletableFuture<Bridge.Reply>> commands){uiCommands=commands;}
+    public void gameUi(Bridge.GameUi dto,Bridge.Snapshot snapshot){if(uiInput!=null)uiInput.refresh(dto,snapshot);}
+
     private record Pointer(long connection,long generation,long session,double x,double y,boolean down){}
     private Pointer pendingPointer;
     private void sendPointer(){
@@ -46,11 +51,13 @@ public final class RuntimeGameView extends JPanel {
             var center=new JPanel(new BorderLayout());center.add(settings,BorderLayout.NORTH);gameHost.add(viewport);center.add(new JScrollPane(gameHost));add(center);
             gameHost.addComponentListener(new ComponentAdapter(){public void componentResized(ComponentEvent e){sizeGame();}});resolution.addActionListener(e->sizeGame());
         }else add(new JLabel("Controls share the native Game session"));add(focus,BorderLayout.SOUTH);viewport.grid(false);viewport.presentationRate(60);
-        viewport.addMouseListener(new MouseAdapter(){public void mousePressed(MouseEvent e){viewport.requestFocusInWindow();pointerDown=SwingUtilities.isLeftMouseButton(e);pointer(e);}public void mouseReleased(MouseEvent e){pointerDown=false;pointer(e);}});
-        viewport.addMouseMotionListener(new MouseMotionAdapter(){public void mouseDragged(MouseEvent e){pointer(e);}});
-        viewport.addKeyListener(new KeyAdapter(){public void keyPressed(KeyEvent e){key(e,true);}public void keyReleased(KeyEvent e){key(e,false);}});
-        viewport.addFocusListener(new FocusAdapter(){public void focusLost(FocusEvent e){releaseInput();}});
-        viewport.addHierarchyListener(e->{if(!viewport.isShowing())releaseInput();});
+        uiInput=new GameUiInputRouter(viewport,args->uiCommands.apply(args),this::releaseInput);
+        viewport.addMouseListener(new MouseAdapter(){public void mousePressed(MouseEvent e){viewport.requestFocusInWindow();if(uiInput.pointer(e,1))return;pointerDown=SwingUtilities.isLeftMouseButton(e);pointer(e);}public void mouseReleased(MouseEvent e){if(uiInput.pointer(e,2))return;pointerDown=false;pointer(e);}});
+        viewport.addMouseMotionListener(new MouseMotionAdapter(){public void mouseDragged(MouseEvent e){if(!uiInput.pointer(e,0))pointer(e);}public void mouseMoved(MouseEvent e){uiInput.pointer(e,0);}});
+        viewport.addKeyListener(new KeyAdapter(){public void keyPressed(KeyEvent e){if(!uiInput.key(e,true))key(e,true);}public void keyReleased(KeyEvent e){if(!uiInput.key(e,false))key(e,false);}public void keyTyped(KeyEvent e){uiInput.typed(e);}});
+        viewport.addMouseWheelListener(e->{if(uiInput!=null)uiInput.wheel(e);});
+        viewport.addFocusListener(new FocusAdapter(){public void focusLost(FocusEvent e){releaseInput();if(!e.isTemporary())uiInput.blur();}});
+        viewport.addHierarchyListener(e->{if(!viewport.isShowing()){releaseInput();uiInput.blur();}});
     }
     private void sizeGame(){int index=resolution.getSelectedIndex();int width=index==0?gameHost.getWidth():new int[]{0,640,1280,1920}[index],height=index==0?gameHost.getHeight():new int[]{0,360,720,1080}[index];viewport.setBounds(0,0,Math.max(1,width),Math.max(1,height));Dimension preferred=index==0?new Dimension(0,0):new Dimension(width,height);if(!gameHost.getPreferredSize().equals(preferred)){gameHost.setPreferredSize(preferred);gameHost.revalidate();}}
     private void pointer(MouseEvent event){if(!viewport.hasFocus()||!runtime.live())return;var world=viewport.pointer(event.getX(),event.getY());if(world.length>=2){pendingPointer=new Pointer(runtime.connection(),runtime.generation(),runtime.session(),world[0],world[1],pointerDown);sendPointer();}}

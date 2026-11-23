@@ -27,7 +27,7 @@ public final class Bridge implements AutoCloseable {
             if(generation!=currentGeneration||snapshot==null||snapshot.project()!=project)return Optional.empty();
             return snapshot.documents().stream().filter(d->d.id()==id&&d.kind()==kind).findFirst();
         }
-        public String panel() { return switch(kind) {case 0->"scene.editor";case 1->"prefab.canvas";case 2->"graph.editor";default->throw new IllegalArgumentException("Document kind");}; }
+        public String panel() { return switch(kind) {case 0->"scene.editor";case 1->"prefab.canvas";case 2->"graph.editor";case 3->"ui.canvas";case 4->"ui.flow";default->throw new IllegalArgumentException("Document kind");}; }
     }
     public record Node(long document, long id, long parent, int kind, String label,long component,long part,long prefab) {
         public Node(long document,long id,long parent,int kind,String label,long component,long part){this(document,id,parent,kind,label,component,part,0);}
@@ -104,10 +104,35 @@ public final class Bridge implements AutoCloseable {
         public boolean live(){return phase!=0;}
         public String state(){return new String[]{"Stopped","Starting","Running","Paused","Stopping","Failed"}[phase];}
     }
-    public record Reply(long generation,String error,Set<String> capabilities,Snapshot snapshot,long latencyNanos,BufferedImage preview,RuntimeSession runtime){
-        public Reply(long generation,String error,Set<String> capabilities,Snapshot snapshot,long latencyNanos,BufferedImage preview){this(generation,error,capabilities,snapshot,latencyNanos,preview,RuntimeSession.empty());}
+    public record Reply(long generation,String error,Set<String> capabilities,Snapshot snapshot,long latencyNanos,BufferedImage preview,RuntimeSession runtime,GameUi ui){
+        public Reply(long generation,String error,Set<String> capabilities,Snapshot snapshot,long latencyNanos,BufferedImage preview){this(generation,error,capabilities,snapshot,latencyNanos,preview,RuntimeSession.empty(),GameUi.empty());}
+        public Reply(long generation,String error,Set<String> capabilities,Snapshot snapshot,long latencyNanos,BufferedImage preview,RuntimeSession runtime){this(generation,error,capabilities,snapshot,latencyNanos,preview,runtime,GameUi.empty());}
     }
 
+    public record UiBinding(long placement,long component,long part,long node,int kind,String field,String label){public String encoded(){return Long.toUnsignedString(placement)+","+Long.toUnsignedString(node)+","+Long.toUnsignedString(component)+","+Long.toUnsignedString(part)+":"+field;}public String toString(){return label;}}
+    public record UiTemplate(long document,long widget,String name){public String toString(){return name;}}
+    public record UiOperation(String id,String name){public String toString(){return name;}}
+    public record UiEvent(long placement,long id,String name){public String toString(){return name;}}
+    public record UiRegion(long image,long id,String name){public String toString(){return name;}}
+    public record UiSignal(String name,long id){public String toString(){return name;}}
+    public record GameUi(long document,int kind,String model,String preview,String live,List<UiBinding> bindings,List<String> problems,long entryFlow,List<String> flows,List<UiTemplate> templates,List<UiOperation> operations,List<UiEvent> events,List<UiRegion> regions,List<UiSignal> signals,long sampleFont){
+        public GameUi{bindings=List.copyOf(bindings);problems=List.copyOf(problems);flows=List.copyOf(flows);templates=List.copyOf(templates);operations=List.copyOf(operations);events=List.copyOf(events);regions=List.copyOf(regions);signals=List.copyOf(signals);}
+        public static GameUi empty(){return new GameUi(0,255,"","","",List.of(),List.of(),0,List.of(),List.of(),List.of(),List.of(),List.of(),List.of(),0);}
+    }
+    private static GameUi gameUi(DataInputStream in)throws IOException {
+        if(in.readUnsignedShort()!=1)throw new IOException("ui.game_dto_version");
+        long document=in.readLong();int kind=in.readUnsignedByte();String model=text(in),preview=text(in),live=text(in);
+        if(kind!=255&&(kind<0||kind>4))throw new IOException("ui.game_document_kind");
+        var bindings=new ArrayList<UiBinding>();for(int n=runtimeCount(in,1024);n>0;--n)bindings.add(new UiBinding(in.readLong(),in.readLong(),in.readLong(),in.readLong(),in.readUnsignedByte(),text(in),text(in)));
+        var problems=new ArrayList<String>();for(int n=runtimeCount(in,4096);n>0;--n)problems.add(text(in));
+        long entryFlow=in.readLong();var flows=new ArrayList<String>();for(int n=runtimeCount(in,64);n>0;--n)flows.add(text(in));
+        var templates=new ArrayList<UiTemplate>();for(int n=runtimeCount(in,1024);n>0;--n)templates.add(new UiTemplate(in.readLong(),in.readLong(),text(in)));
+        var operations=new ArrayList<UiOperation>();for(int n=runtimeCount(in,256);n>0;--n)operations.add(new UiOperation(text(in),text(in)));
+        var events=new ArrayList<UiEvent>();for(int n=runtimeCount(in,256);n>0;--n)events.add(new UiEvent(in.readLong(),in.readLong(),text(in)));
+        var regions=new ArrayList<UiRegion>();for(int n=runtimeCount(in,1024);n>0;--n)regions.add(new UiRegion(in.readLong(),in.readLong(),text(in)));
+        var signals=new ArrayList<UiSignal>();for(int n=runtimeCount(in,256);n>0;--n)signals.add(new UiSignal(text(in),in.readLong()));
+        return new GameUi(document,kind,model,preview,live,bindings,problems,entryFlow,flows,templates,operations,events,regions,signals,in.readLong());
+    }
     public record State(Service service, Reply reply, String diagnostic) { }
 
     private static int runtimeCount(DataInputStream in,int limit)throws IOException {int n=count(in);if(n>limit)throw new IOException("runtime.limit");return n;}
@@ -310,10 +335,10 @@ public final class Bridge implements AutoCloseable {
         String error = text(in);
         if ((status == 0) != error.isEmpty()) throw new IOException("ui.invalid_result");
         if(operation==42){
-            var runtime=runtime(in,serverGeneration,connection);if(in.available()!=0)throw new IOException("ui.trailing_response");
+            var runtime=runtime(in,serverGeneration,connection);var ui=capabilities.contains("game-ui-runtime")?gameUi(in):GameUi.empty();if(in.available()!=0)throw new IOException("ui.trailing_response");
             var previous=latest;var snapshot=previous==null||previous.generation()!=serverGeneration?null:previous.snapshot();
             if(previous!=null&&runtime.session()!=0&&runtime.session()<previous.runtime().session())throw new RequestRejected("runtime.stale_snapshot");
-            return new Reply(serverGeneration,error,capabilities,snapshot,System.nanoTime()-start,null,runtime);
+            return new Reply(serverGeneration,error,capabilities,snapshot,System.nanoTime()-start,null,runtime,ui);
         }
         if(operation==36){
             int width=in.readInt(),height=in.readInt();
@@ -417,8 +442,9 @@ public final class Bridge implements AutoCloseable {
             snapshot = new Snapshot(rev, assetsRev, selectionRev, flags, storage, project, entry, path,
                                     title, selection, documents, nodes, assets,fields,assetState,List.copyOf(types),List.copyOf(items),List.copyOf(systems),folders,graphs,referenceCandidates);
         }
+        var ui=capabilities.contains("game-ui-authoring")?gameUi(in):GameUi.empty();
         if (in.available() != 0) throw new IOException("ui.trailing_response");
-        return new Reply(serverGeneration, error, capabilities, snapshot, System.nanoTime() - start, null,runtime);
+        return new Reply(serverGeneration, error, capabilities, snapshot, System.nanoTime() - start, null,runtime,ui);
     }
     private static GraphReference reference(DataInputStream in)throws IOException {
         int kind=in.readUnsignedByte();if(kind>3)throw new IOException("ui.reference_kind");

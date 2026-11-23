@@ -16,8 +16,24 @@ public final class NativeViewport extends Canvas {
         System.load(System.getProperty("epidemic.u1.native"));
     }
     private String sceneRoot="",appliedRoot="";
+    private java.awt.im.InputMethodRequests inputMethods;
+    public void inputMethodRequests(java.awt.im.InputMethodRequests value){inputMethods=value;}
+    @Override public java.awt.im.InputMethodRequests getInputMethodRequests(){return inputMethods;}
     private java.util.List<epidemic.editor.Bridge.Sprite> sprites=java.util.List.of(),appliedSprites=java.util.List.of();
     private long appliedSurface;
+    private String uiEncoded="",uiApplied="",uiRoot="";
+    private long uiAppliedSurface;
+    private long[] uiSelected=new long[0];
+    private double[] uiDraft={0,0,0,0,0,1,0,0};
+    private static native String uiFrame(long surface,String root,String encoded);
+    private static native double[] uiPoint(long surface,double[] position);
+    private static native long uiPick(long surface,double[] position,boolean decorative);
+    private static native String uiSelection(long surface,long[] selected,double[] draft);
+    public void gameUi(String root,String encoded){edt();uiRoot=root;uiEncoded=encoded;}
+    public void uiSelection(long[] selected,double[] draft){edt();uiSelected=selected.clone();uiDraft=draft.clone();if(surface!=0)uiSelection(surface,uiSelected,uiDraft);}
+    public double[] uiPoint(double x,double y){edt();return surface==0||getWidth()==0||getHeight()==0?new double[]{-1,-1}:java.util.Objects.requireNonNullElseGet(uiPoint(surface,new double[]{x/getWidth(),y/getHeight()}),()->new double[]{-1,-1});}
+    public long uiPick(double x,double y,boolean decorative){edt();return surface==0||getWidth()==0||getHeight()==0?0:uiPick(surface,new double[]{x/getWidth(),y/getHeight()},decorative);}
+
     private long document,selected,appliedDocument,appliedSelection,itemsSurface;
     private int tool,appliedTool=-1;
     private boolean grid=true;
@@ -104,7 +120,7 @@ public final class NativeViewport extends Canvas {
         surface = Long.parseLong(parts[1]);
         root = Long.parseLong(parts[3]);
         if(previousSurface!=surface||previousRoot!=root){
-            itemsSurface=0;appliedSurface=0;applyProjection();
+            itemsSurface=0;appliedSurface=0;uiAppliedSurface=0;applyProjection();
             result=frame(surface,this,retainCapture);
             if(!result.startsWith("PASS "))throw new IllegalStateException(result);
             ++submittedFrames;
@@ -112,6 +128,7 @@ public final class NativeViewport extends Canvas {
         ++submittedFrames;
     }
     private void applyProjection(){
+
         if(document!=0&&(itemsSurface!=surface||appliedDocument!=document||appliedSelection!=selected||!appliedItems.equals(items)||!appliedLabels.equals(labels))){
             long[] ids=new long[items.size()];
             double[] bounds=new double[items.size()*7];
@@ -133,7 +150,13 @@ public final class NativeViewport extends Canvas {
             String reply=scene(surface,sceneRoot,keys,geometry);if(!reply.startsWith("PASS "))throw new IllegalStateException(reply);
             appliedRoot=sceneRoot;appliedSprites=sprites;appliedSurface=surface;
         }
+        if(!uiEncoded.isEmpty()&&(uiAppliedSurface!=surface||!uiApplied.equals(uiEncoded))){
+            var answer=uiFrame(surface,uiRoot,uiEncoded);if(!answer.startsWith("PASS "))throw new IllegalStateException(answer);
+            uiApplied=uiEncoded;uiAppliedSurface=surface;uiSelection(surface,uiSelected,uiDraft);
+        }
     }
+    private static native long[] uiMetrics(long handle);
+    public long[] gameUiMetrics(){edt();return uiMetrics(surface);}
     public long rootWindow() { return root; }
     public String result() { return result; }
     public long submittedFrames() { return submittedFrames; }

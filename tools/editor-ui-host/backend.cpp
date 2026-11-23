@@ -1,5 +1,9 @@
 #include "demo_game.h"
 #include "arena_sample.h"
+#include "ui_sample.h"
+#include <iomanip>
+#include <sstream>
+#include <tuple>
 #include "graph_authoring.h"
 #include "numeric_authoring.h"
 #include "script_worker.h"
@@ -158,8 +162,9 @@ class Backend {
     std::uint64_t last_pumped_session_=0,start_failure_sequence_=0,start_failure_stamp_=0;
     std::string start_failure_;
     void StartPlay(){
+        UiPrepareResources(false);
         start_failure_.clear();if(!workspace_->Session()||!workspace_->Session()->IsPlaying())profiles_->Clear();
-        auto result=workspace_->Play();if(!result){start_failure_=result.GetError().code+" "+result.GetError().context;++start_failure_sequence_;if(const auto *old=workspace_->Session()){const auto frame=old->RuntimeSnapshot();if(!frame.trace.empty())start_failure_sequence_=std::max(start_failure_sequence_,frame.trace.back().sequence+1);}start_failure_stamp_=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());}Require(result);
+        auto result=workspace_->Play();if(!result){start_failure_=result.GetError().code+" "+result.GetError().context;++start_failure_sequence_;if(const auto *old=workspace_->Session()){const auto frame=old->RuntimeSnapshot();if(!frame.trace.empty())start_failure_sequence_=std::max(start_failure_sequence_,frame.trace.back().sequence+1);}start_failure_stamp_=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());}Require(result);UiPrepareResources(true);
     }
     std::vector<ed::graph_ui::Recipe> Recipes() const {
         return workspace_&&workspace_->Project()?ed::graph_ui::Catalogue(const_cast<ex::Schema &>(schema_).View(),workspace_->Project()->Snapshot()->definition):ed::graph_ui::Catalogue(const_cast<ex::Schema &>(schema_).View());
@@ -613,7 +618,7 @@ class Backend {
 
     void CreateDocument(const std::vector<std::string> &args, std::uint64_t revision) {
         const auto kind = Numeric(args.at(0));
-        if (kind > 2)
+        if (kind > 4)
             throw std::runtime_error("ui.document_kind");
         CheckDocumentName(args.at(1));
         const auto nonce = DocumentNonce();
@@ -639,13 +644,17 @@ class Backend {
                 prefab.root.components = ex::Enemy(schema_, prefab.root.id).components;
             }
             document.data = std::move(prefab);
+        } else if(kind==3){document.data=epidemic::game::composition::ui::Empty(id.Raw());ui_document_=id.Raw();
+        } else if(kind==4){document.data=epidemic::game::composition::ui::EmptyFlow(id.Raw());ui_document_=id.Raw();
         } else {
             rt::graph::GraphDefinition graph;
             graph.asset_id = id;
             graph.name = document.name;
             document.data = std::move(graph);
         }
-        Require(workspace_->Execute({ed::CreateDocument{std::move(document)}}, revision));
+        std::vector<ed::Command> create{ed::CreateDocument{std::move(document)}};
+        if(kind==4&&!workspace_->Project()->Snapshot()->definition.entry_ui.IsValid())create.push_back(ed::SetEntryUiFlow{id});
+        Require(workspace_->Execute(std::move(create), revision));
         if (!workspace_->Select({id, ed::UiElement::Document, 0}))
             throw std::runtime_error("ui.selection_missing");
         ++selection_revision_;
@@ -758,6 +767,7 @@ class Backend {
     }
 
     void Reset() {
+        ui_document_=0;ui_clipboard_.clear();ui_clipboard_styles_.clear();ui_cut_document_=ui_cut_revision_=0;
         StopScripts();workspace_.reset();Require(schema_.components.RegisterDescriptions({}));
         drag_.Cancel();
         reference_preview_.clear();reference_preview_revision_=0;graph_clipboard_.reset(); scene_clipboard_.reset(); graph_report_.clear(); graph_report_document_=0; graph_report_revision_=0;
@@ -1150,6 +1160,8 @@ class Backend {
         Require(workspace_->Execute(std::move(edits),revision));
         (void)workspace_->Select({document,ed::UiElement::GraphNode,id.Raw()});
     }
+
+    #include "game_ui_backend.h"
 
     void Snapshot(Wire &out) const {
         const auto *project = workspace_->Project();
@@ -1911,6 +1923,10 @@ class Backend {
                 RuntimeCommand(args);break;
             case 42:
                 if(!args.empty())throw std::runtime_error("runtime.arguments");break;
+            case 44: {
+                if(args.empty()||args[0]!="inspect")CheckWrite({generation,revision});
+                UiCommand(args,revision);break;
+            }
             case 43: {
                 CheckWrite({generation,revision});
                 if(args.size()!=1||args[0]!="arena"||workspace_->Session()&&workspace_->Session()->IsPlaying())throw std::runtime_error("gameplay.sample_unavailable");
@@ -1980,7 +1996,7 @@ class Backend {
         out.Number<8>(generation_);
         out.Text("snapshot,open,new-folder,rename-document,save,undo,redo,selection,close,clone-"
                  "folder,play,stop,create-document,scalar-inspector,discard-document,prefab-"
-                 "default-components,asset-pipeline,scene-hierarchy,component-authoring,scene-gestures,scene-resources,scene-systems,document-lifecycle,asset-preview,content-folders,graph-authoring,graph-scene-references,runtime-session");
+                 "default-components,asset-pipeline,scene-hierarchy,component-authoring,scene-gestures,scene-resources,scene-systems,document-lifecycle,asset-preview,content-folders,graph-authoring,graph-scene-references,runtime-session,game-ui-authoring,game-ui-runtime");
         out.Text(error);
         if(operation==42)RuntimeWire(out);
         else if (operation == 36) {
@@ -1988,6 +2004,7 @@ class Backend {
             out.Number<4>(preview.height);
         } else
             Snapshot(out);
+        if(operation!=36)UiWire(out);
         Wire prefix;
         prefix.Number<4>(out.data.size() + preview.pixels.size());
         std::cout.write(reinterpret_cast<const char *>(prefix.data.data()), 4);

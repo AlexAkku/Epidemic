@@ -35,6 +35,7 @@ public final class PlatformSession implements Disposable {
     private final Map<String,VirtualFile> documents=new LinkedHashMap<>();
     private final List<DocumentView> views=new ArrayList<>();
     private final Map<DocumentView,GraphEditor> graphViews=new IdentityHashMap<>();
+    private final Map<DocumentView,epidemic.editor.GameUiDesigner> uiViews=new IdentityHashMap<>();
     private final Map<String,Content> contents=new HashMap<>();
     private final Map<String,ToolWindow> groups=new LinkedHashMap<>();
     private final Map<String,String> targets=new HashMap<>();
@@ -203,6 +204,7 @@ public final class PlatformSession implements Disposable {
         else bridge.call(operation,args).whenComplete((reply,error)->edt(()->{if(error!=null)failure(error);else workspace(reply.snapshot());}));
     }
     private String loggedGraphDiagnostic="";
+    private String loggedUiDiagnostic="";
     private void state(Bridge.State state){
         service=state.service();
         boolean rejected=service==Bridge.Service.Ready&&!state.diagnostic().isEmpty();
@@ -214,9 +216,10 @@ public final class PlatformSession implements Disposable {
                 else tools.problem(state.diagnostic());
             }
         }
-        if(state.reply()!=null&&state.reply().snapshot()!=null){snapshot=state.reply().snapshot();if(tools!=null){tools.refresh(snapshot,rejected);tools.runtime(state.reply().runtime());}for(var view:List.copyOf(views)){view.reader().refresh(snapshot,rejected);view.reader().runtime(state.reply().runtime());refreshDocument(view);}refreshDocumentCommands();
+        if(state.reply()!=null&&state.reply().snapshot()!=null){snapshot=state.reply().snapshot();if(tools!=null){tools.refresh(snapshot,rejected);tools.runtime(state.reply().runtime());tools.gameUi(state.reply().ui());}for(var view:List.copyOf(views)){view.reader().refresh(snapshot,rejected);view.reader().runtime(state.reply().runtime());view.reader().gameUi(state.reply().ui());var ui=uiViews.get(view);if(ui!=null)ui.refresh(state.reply());refreshDocument(view);}refreshDocumentCommands();
             JFrame frame=WindowManager.getInstance().getFrame(project);if(frame!=null)frame.setTitle("Epidemic — "+snapshot.title()+" · "+snapshot.path()+(snapshot.dirty()?" · Unsaved":"")+(service==Bridge.Service.Loading?" · Working…":service==Bridge.Service.Error?" · Disconnected — read-only":""));
         }
+        if(snapshot!=null&&tools!=null&&state.reply()!=null){String signature=String.join("\n",state.reply().ui().problems());if(!signature.equals(loggedUiDiagnostic)){loggedUiDiagnostic=signature;for(var message:state.reply().ui().problems())tools.problem(message);}}
         if(snapshot!=null&&tools!=null&&state.reply()!=null&&state.service()==Bridge.Service.Ready){String diagnostic="";for(var graph:snapshot.graphs())if(!graph.report().isEmpty()&&!graph.report().startsWith("OK")){diagnostic=state.reply().generation()+":"+snapshot.revision()+":"+graph.document()+":"+graph.report();if(!diagnostic.equals(loggedGraphDiagnostic))tools.problem((graph.report().contains("native_preview_requires_play")?"Warning: ":"")+"Graph [graph="+Long.toUnsignedString(graph.document())+"] "+graph.report());break;}loggedGraphDiagnostic=diagnostic;}
         if(snapshot!=null && tools!=null && snapshot.assetState().revision()!=loggedContentRevision){
             var events=snapshot.assetState().events();int count=(int)Math.min(events.size(),Math.max(0,snapshot.assetState().revision()-loggedContentRevision));
@@ -238,7 +241,7 @@ public final class PlatformSession implements Disposable {
             if(current==null||!current.capabilities().contains("asset-preview"))
                 return CompletableFuture.failedFuture(new IOException("ui.preview_unavailable"));
             return participant.assetPreview(current.generation(),id,key,divisor);
-        });result.hierarchyCommands(()->supports("scene-hierarchy"),this::hierarchyEdit);result.componentCommands(()->supports("component-authoring"),this::componentEdit);result.sceneGestures(()->supports("scene-gestures"),this::sceneGesture);result.sceneResources(()->supports("scene-resources"));result.systemsCommands(()->supports("scene-systems"));result.graphCommands(()->supports("graph-authoring"),this::sceneGesture);result.sourceCommands(scripts::sourceFiles,(path,with)->scripts.open(path,1,with),scripts::newClass);result.sourceNavigator(template->scripts.open(Path.of(snapshot.path()).getParent().resolve(template.source()),template.line(),false));if(bridge!=null&&bridge.latest()!=null)result.runtime(bridge.latest().runtime());return result;}
+        });result.hierarchyCommands(()->supports("scene-hierarchy"),this::hierarchyEdit);result.componentCommands(()->supports("component-authoring"),this::componentEdit);result.sceneGestures(()->supports("scene-gestures"),this::sceneGesture);result.sceneResources(()->supports("scene-resources"));result.systemsCommands(()->supports("scene-systems"));result.graphCommands(()->supports("graph-authoring"),this::sceneGesture);result.gameUiCommands(args->{var current=bridge.latest();return graphCommand(current.generation(),current.snapshot().revision(),44,args);},this::uiTool);result.sourceCommands(scripts::sourceFiles,(path,with)->scripts.open(path,1,with),scripts::newClass);result.sourceNavigator(template->scripts.open(Path.of(snapshot.path()).getParent().resolve(template.source()),template.line(),false));if(bridge!=null&&bridge.latest()!=null)result.runtime(bridge.latest().runtime());return result;}
     private void runtimeNavigate(epidemic.editor.RuntimeLogView.Link link){
         if(snapshot==null)return;
         if(!link.source().isEmpty()){
@@ -290,6 +293,7 @@ public final class PlatformSession implements Disposable {
         List<CompletableFuture<Void>> flushes=new ArrayList<>();if(tools!=null)flushes.add(tools.flushDrafts());
         for(var view:views)flushes.add(view.reader().flushDrafts());
         for(var graph:graphViews.values())flushes.add(graph.flushLiterals());
+        for(var ui:uiViews.values())flushes.add(ui.commitDrafts());
         CompletableFuture.allOf(flushes.toArray(CompletableFuture[]::new)).whenComplete((v,error)->edt(()->{
             if(error!=null)result.completeExceptionally(error);else saveReady(participant,projectId,result);
         }));return result;
@@ -347,7 +351,7 @@ public final class PlatformSession implements Disposable {
     private void newDocument(int kind,String folder){
         if(!supports("create-document")||snapshot.playing()||!pendingDocumentCloses.isEmpty())return;
         Bridge participant=bridge;long generation=participant.latest().generation(),revision=snapshot.revision();
-        String label=new String[]{"Scene","Prefab","Graph"}[kind];
+        String label=new String[]{"Scene","Prefab","Graph","UI Document","UI Flow"}[kind];
         String prefix=folder.startsWith("Documents/")?folder.substring(10)+"/":"";
         JTextField nameInput=new JTextField(label);JCheckBox defaults=new JCheckBox("Registered Health / Movement components",true);
         JPanel form=new JPanel(new GridLayout(0,1,6,6));form.add(new JLabel("Document name"));form.add(nameInput);if(kind==1)form.add(defaults);
@@ -430,6 +434,7 @@ public final class PlatformSession implements Disposable {
         var doc=resolveDocument(view.file());
         var graph = graphViews.get(view);
         if (doc != null && graph != null && !graph.identity().equals(key)) installGraph(view, key);
+        var ui=uiViews.get(view);if(doc!=null&&ui!=null&&!ui.identity().equals(key))installUi(view,key);
         view.title().setText(doc==null?"Document missing or stale — refresh/open from Project Explorer":
             doc.name()+" · ID "+Long.toUnsignedString(doc.id())+" · Revision "+doc.revision()+(doc.dirty()?" · Unsaved":""));
         if(doc!=null){
@@ -496,7 +501,7 @@ public final class PlatformSession implements Disposable {
                 require(snapshot.project()==recoveryProject&&views.size()==recoveryViews&&Set.copyOf(views).equals(recoveryReaders)&&frame.getBounds().equals(recoveryBounds),"Reconnect duplicated/lost project, view identities or frame bounds");
                 for(var view:views)if(view.file().getUserData(PanelEditorProvider.DOCUMENT)!=null)require(resolveDocument(view.file())!=null&&!view.title().getText().startsWith("Document missing"),"Reconnect left a stale document view");
                 record("PASS Platform crash/reconnect: same project identity and view instances; single replacement companion");smokeCloseAllViews();
-            });else later(1800,this::verify);
+            });else later(1800,()->{if(Boolean.getBoolean("epidemic.ui.smoke.gameUiOnly"))smokeArena();else verify();});
         }else if(initialDocuments&&Files.exists(profile.resolve("platform-panels.properties")))restorePanels();
     }
     private void add(String id,ToolWindow window){
@@ -566,12 +571,22 @@ public final class PlatformSession implements Disposable {
         DocumentView view=new DocumentView(reader,root,file,title);views.add(view);
         var identity = file.getUserData(PanelEditorProvider.DOCUMENT);
         if (identity != null && identity.kind() == 2 && supports("graph-authoring")) installGraph(view, identity);
+        if(identity!=null&&identity.kind()>=3&&supports("game-ui-authoring"))installUi(view,identity);
         root.addHierarchyListener(event->{if((event.getChangeFlags()&(HierarchyEvent.PARENT_CHANGED|HierarchyEvent.SHOWING_CHANGED))!=0)edt(()->{
             installCheckedTabClose(file);
             guardFloatingWindow(view);
         });});
         edt(()->installCheckedTabClose(file));
         refreshDocument(view);refreshDocumentCommands();return view;
+    }
+    private JComponent uiTool(String id){
+        for(var view:uiViews.entrySet())if(snapshot!=null&&view.getValue().identity().id()==snapshot.selection().document())return id.equals("ui.palette")?view.getValue().palette():view.getValue().inspector();
+        return null;
+    }
+    private void installUi(DocumentView view,Bridge.DocumentKey identity){
+        var old=uiViews.remove(view);if(old!=null)old.close();
+        var ui=new epidemic.editor.GameUiDesigner(identity,()->bridge==null?null:bridge.latest(),this::graphCommand);uiViews.put(view,ui);ui.draftChanged(()->{FileEditorManager.getInstance(project).updateFilePresentation(view.file());refreshDocumentCommands();});
+        var root=(JPanel)view.component();var center=((BorderLayout)root.getLayout()).getLayoutComponent(BorderLayout.CENTER);if(center!=null)root.remove(center);root.add(ui.component(),BorderLayout.CENTER);root.revalidate();root.repaint();ui.refresh(bridge.latest());
     }
     private void installGraph(DocumentView view, Bridge.DocumentKey identity) {
         var old = graphViews.remove(view);
@@ -601,11 +616,12 @@ public final class PlatformSession implements Disposable {
     }
     JComponent preferredFocus(DocumentView view) {
         var graph = graphViews.get(view);
-        return graph == null ? view.component() : graph.preferredFocus();
+        var ui=uiViews.get(view);return ui!=null?ui.preferredFocus():graph == null ? view.component() : graph.preferredFocus();
     }
     public void release(DocumentView view){
         scripts.releasePanel(view.component());
         views.remove(view);
+        var ui=uiViews.remove(view);if(ui!=null)ui.close();
         var graph = graphViews.remove(view);
         if (graph != null) com.intellij.openapi.util.Disposer.dispose(graph);
         Object shortcuts=view.component().getClientProperty("epidemic.shortcuts");
@@ -613,11 +629,11 @@ public final class PlatformSession implements Disposable {
         view.component().putClientProperty("epidemic.shortcuts",null);
         view.component().removeAll();
     }
-    public boolean documentModified(VirtualFile file){var doc=resolveDocument(file);return doc!=null&&doc.dirty();}
+    public boolean documentModified(VirtualFile file){var doc=resolveDocument(file);return doc!=null&&(doc.dirty()||uiViews.values().stream().anyMatch(ui->ui.identity().id()==doc.id()&&ui.hasDrafts()));}
     private boolean documentNeedsClosePrompt(VirtualFile file){
         var doc=resolveDocument(file);
         return doc!=null&&(doc.dirty()||tools!=null&&tools.hasDraft(doc.id())||
-            views.stream().anyMatch(view->view.reader().hasDraft(doc.id())));
+            views.stream().anyMatch(view->view.reader().hasDraft(doc.id()))||uiViews.values().stream().anyMatch(ui->ui.identity().id()==doc.id()&&ui.hasDrafts()));
     }
     private void installCheckedTabClose(VirtualFile file){
         if(file.getUserData(PanelEditorProvider.DOCUMENT)==null)return;
@@ -731,7 +747,7 @@ public final class PlatformSession implements Disposable {
         if(target==null||target.getComposite(file)==null){documentFailure(new IOException("ui.document_window_missing"));return;}
         var doc=resolveDocument(file);if(doc==null){pendingDocumentCloses.remove(file);return;}
         Bridge participant=bridge;var identity=file.getUserData(PanelEditorProvider.DOCUMENT);
-        if(decision==Messages.NO){if(tools!=null)tools.cancelDrafts(doc.id());for(var view:views)view.reader().cancelDrafts(doc.id());}
+        if(decision==Messages.NO){if(tools!=null)tools.cancelDrafts(doc.id());for(var view:views)view.reader().cancelDrafts(doc.id());for(var ui:uiViews.values())if(ui.identity().id()==doc.id())ui.cancelDrafts();}
         if(decision==Messages.NO&&!doc.dirty()){
             ((com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl)FileEditorManager.getInstance(project)).closeFile(file,target);
             if(afterClose!=null)edt(afterClose);
@@ -758,7 +774,8 @@ public final class PlatformSession implements Disposable {
     }
     private void playback(boolean play){
         if(!supports(play?"play":"stop")||(play&&!allowScriptExecution()))return;
-        features.dispatch(playFeature,true,()->command(play?13:14));
+        if(play){CompletableFuture<Void> flush=CompletableFuture.completedFuture(null);for(var ui:uiViews.values())flush=flush.thenCompose(v->ui.commitDrafts());flush.whenComplete((v,e)->edt(()->{if(e!=null)documentFailure(e);else features.dispatch(playFeature,true,()->command(13));}));}
+        else features.dispatch(playFeature,true,()->command(14));
     }
     private void togglePlayback(){if(supports("play")&&supports("stop"))playback(!snapshot.playing());}
     private void cloneProject(){
@@ -778,6 +795,26 @@ public final class PlatformSession implements Disposable {
                 if(error!=null)failure(error);else Messages.showInfoMessage(project,"Saved project cloned to:\n"+destination,"Clone Project");
             })));
         }catch(IOException|RuntimeException error){failure(error);}
+    }
+    private void installUiStarter(){
+        if(!ready()||snapshot.playing()||snapshot.storage()!=2)return;Bridge participant=bridge;long projectId=snapshot.project(),generation=participant.latest().generation();Path base=Path.of(snapshot.path()).getParent();
+        if(snapshot.documents().stream().anyMatch(d->d.name().equals("UI/MainMenu"))){documentFailure(new IOException("ui.starter_already_exists"));return;}
+        CompletableFuture.supplyAsync(()->{try{return ScriptWorkspace.installUiFontFiles(base);}catch(IOException error){throw new CompletionException(error);}},io).thenCompose(font->{checkArenaContext(participant,projectId,generation);if(participant.latest().ui().sampleFont()!=0)return CompletableFuture.completedFuture(participant.latest());return awaitUiIdle(participant,projectId,generation,200).thenCompose(idle->participant.call(37,"UI/Fonts")).thenCompose(r->participant.call(18,Long.toUnsignedString(participant.latest().snapshot().assetRevision()),font.toString(),"UI/Fonts/NotoSans.ttf"));})
+            .thenCompose(reply->awaitUiFont(participant,projectId,generation,200)).thenCompose(reply->{checkArenaContext(participant,projectId,generation);return participant.call(44,"starter",Long.toUnsignedString(reply.ui().sampleFont()));})
+            .whenComplete((reply,error)->edt(()->{if(error!=null){documentFailure(error);return;}reply.snapshot().documents().stream().filter(d->d.id()==reply.snapshot().selection().document()).findFirst().ifPresent(this::openDocument);}));
+    }
+    private CompletableFuture<Bridge.Reply> awaitUiIdle(Bridge participant,long projectId,long generation,int remaining){
+        checkArenaContext(participant,projectId,generation);
+        return participant.call(26).thenCompose(reply->{
+            if(reply.snapshot().playing())return CompletableFuture.failedFuture(new IOException("UI setup requires Stop"));
+            if((reply.snapshot().flags()&16)==0)return CompletableFuture.completedFuture(reply);
+            if(remaining==0)return CompletableFuture.failedFuture(new IOException("UI setup asset jobs timeout"));
+            return CompletableFuture.runAsync(()->{},CompletableFuture.delayedExecutor(100,TimeUnit.MILLISECONDS,io)).thenCompose(v->awaitUiIdle(participant,projectId,generation,remaining-1));
+        });
+    }
+    private CompletableFuture<Bridge.Reply> awaitUiFont(Bridge participant,long projectId,long generation,int remaining){
+        checkArenaContext(participant,projectId,generation);if(remaining==0)return CompletableFuture.failedFuture(new IOException("UI font import timeout"));
+        return participant.call(26).thenCompose(reply->{if(reply.ui().sampleFont()!=0)return CompletableFuture.completedFuture(reply);for(var event:reply.snapshot().assetState().events())if(event.kind()==3&&event.source().equals("UI/Fonts/NotoSans.ttf"))return CompletableFuture.failedFuture(new IOException(event.diagnostic()));return CompletableFuture.runAsync(()->{},CompletableFuture.delayedExecutor(100,TimeUnit.MILLISECONDS,io)).thenCompose(v->awaitUiFont(participant,projectId,generation,remaining-1));});
     }
     private CompletableFuture<Bridge.Reply> installArena(){
         if(!ready()||snapshot.playing())return CompletableFuture.failedFuture(new IOException("Arena unavailable during Play"));Bridge participant=bridge;
@@ -826,6 +863,7 @@ public final class PlatformSession implements Disposable {
         if(!ready()||!supports("runtime-session")||bridge.latest().runtime().connection()!=connection||bridge.latest().generation()!=generation)return CompletableFuture.failedFuture(new IOException("runtime.stale_view"));
         if(action.equals("play")&&!allowScriptExecution())return CompletableFuture.failedFuture(new IOException("script.execution_cancelled"));
         var args=new ArrayList<String>();args.add(action);args.add(Long.toUnsignedString(session));args.addAll(Arrays.asList(arguments));
+        if(action.equals("play")){CompletableFuture<Void> flush=CompletableFuture.completedFuture(null);for(var ui:uiViews.values())flush=flush.thenCompose(v->ui.commitDrafts());return flush.thenCompose(v->bridge.runtimeCommand(connection,generation,args));}
         return bridge.runtimeCommand(connection,generation,args);
     }
     private void startAssetPolling(){
@@ -1102,6 +1140,7 @@ public final class PlatformSession implements Disposable {
         sub.get("File").add(action("Open C# / Open With…",()->{open("code.space");scripts.choose();},()->opened));
         sub.get("Build").add(action("Build & Register C#…",scripts::build,()->ready()&&!snapshot.playing()));
         sub.get("Project").add(action("Create F-II Arena Sample",this::installArena,()->ready()&&snapshot.storage()==2&&!snapshot.playing()));
+        sub.get("Project").add(action("Create Game UI Starter",this::installUiStarter,()->supports("game-ui-authoring")&&!snapshot.playing()));
         sub.get("Build").add(action("Cancel C# Build",scripts::cancel,()->opened));
         sub.get("Tools").add(action("Code Space Preferences…",scripts::preferences,()->opened));
         sub.get("Edit").add(undoAction);sub.get("Edit").add(redoAction);
@@ -1566,7 +1605,7 @@ public final class PlatformSession implements Disposable {
     }
     private void waitFor(java.util.function.BooleanSupplier condition,int attempt,Runnable next){
         if(condition.getAsBoolean()){next.run();return;}
-        require(attempt<50,"Timed out waiting for asynchronous document close/open; service="+service+" native="+Arrays.toString(NativeViewport.metrics())+" sprites="+(snapshot==null?0:snapshot.assetState().sprites().size())+" guards="+floatingGuards.size()+" views="+views.size()+" windows="+floatingGuards.keySet().stream().map(w->"showing="+w.isShowing()+", displayable="+w.isDisplayable()).toList());later(100,()->waitFor(condition,attempt+1,next));
+        require(attempt<50,"Timed out waiting for asynchronous document close/open; service="+service+" native="+Arrays.toString(NativeViewport.metrics())+" sprites="+(snapshot==null?0:snapshot.assetState().sprites().size())+" ui="+uiViews.values().stream().map(ui->ui.identity().id()+":"+(ui.viewport()==null?"flow":ui.viewport().getWidth()+"x"+ui.viewport().getHeight()+" showing="+ui.viewport().isShowing()+" frames="+ui.viewport().submittedFrames()+" hwnd="+ui.viewport().rootWindow()+" metrics="+Arrays.toString(ui.viewport().gameUiMetrics()))).toList()+" guards="+floatingGuards.size()+" views="+views.size()+" windows="+floatingGuards.keySet().stream().map(w->"showing="+w.isShowing()+", displayable="+w.isDisplayable()).toList());later(100,()->waitFor(condition,attempt+1,next));
     }
     private void smokeScalarClose(){
         require(com.intellij.openapi.vfs.VirtualFilePreCloseCheck.Companion.getEP_NAME().getExtensionsIfPointIsRegistered().stream().anyMatch(check->check instanceof DocumentCloseCheck),"Native document pre-close extension not registered");
@@ -1916,10 +1955,67 @@ public final class PlatformSession implements Disposable {
                 if(failed!=null){failure(failed);return;}
                 try{
                     var state=running.runtime();if(state.phase()!=2||state.tick()<1||state.entities().stream().noneMatch(e->!e.sprite().isEmpty())||state.trace().stream().noneMatch(e->e.state().equals("ProjectileHit")))throw new IllegalStateException("Arena UI sample did not run native projectile/PNG pipeline: "+state.state());
-                    bridge.call(14).whenComplete((stopped,stopError)->edt(()->{if(stopError!=null){failure(stopError);return;}record("PASS F-II.5 production Arena action, source/PNG generation, native import and Prefab assignment, Graph/Wait/spawn/projectile/collision/Stop");recoverSmoke();}));
+                    bridge.call(14).whenComplete((stopped,stopError)->edt(()->{if(stopError!=null){failure(stopError);return;}record("PASS F-II.5 production Arena action, source/PNG generation, native import and Prefab assignment, Graph/Wait/spawn/projectile/collision/Stop");smokeGameUi();}));
                 }catch(Exception failure){failure(failure);}
             })));
         }));
+    }
+    private void smokeGameUi(){
+        Bridge participant=bridge;long projectId=snapshot.project(),generation=participant.latest().generation();Path base=Path.of(snapshot.path()).getParent();
+        CompletableFuture.supplyAsync(()->{try{return ScriptWorkspace.installUiFontFiles(base);}catch(IOException error){throw new CompletionException(error);}},io)
+            .thenCompose(font->awaitUiIdle(participant,projectId,generation,200).thenCompose(idle->participant.call(37,"UI/Fonts")).thenCompose(r->participant.call(18,Long.toUnsignedString(participant.latest().snapshot().assetRevision()),font.toString(),"UI/Fonts/NotoSans.ttf")))
+            .thenCompose(reply->awaitUiFont(bridge,snapshot.project(),bridge.latest().generation(),200))
+            .thenCompose(reply->{return bridge.call(44,"starter",Long.toUnsignedString(reply.ui().sampleFont()));})
+            .thenCompose(reply->bridge.call(6)).whenComplete((reply,error)->edt(()->{
+                if(error!=null){failure(error);return;}
+                var doc=reply.snapshot().documents().stream().filter(d->d.name().equals("UI/MainMenu")).findFirst().orElseThrow();openDocument(doc);
+                String panel="ui.canvas:"+Long.toUnsignedString(doc.id());
+                waitFor(()->uiViews.values().stream().anyMatch(ui->ui.identity().id()==doc.id()&&ui.viewport()!=null&&ui.viewport().submittedFrames()>5&&ui.viewport().gameUiMetrics()[0]>0&&ui.viewport().gameUiMetrics()[1]==0)&&ready(),0,()->{
+                    var first=uiViews.values().stream().filter(ui->ui.identity().id()==doc.id()).findFirst().orElseThrow();
+                    require(first.viewport().result().startsWith("PASS"),"UI native renderer failed: "+first.viewport().result());
+                    smokeUiDraftDelete(first,()->inFloatingEditor(documents.get(panel),window->{
+                        waitFor(()->uiViews.values().stream().filter(ui->ui.identity().id()==doc.id()&&ui.viewport()!=null&&ui.viewport().submittedFrames()>5&&ui.viewport().gameUiMetrics()[0]>0&&ui.viewport().gameUiMetrics()[1]==0).count()>=2&&ready(),0,()->{
+                            var peers=uiViews.values().stream().filter(ui->ui.identity().id()==doc.id()).toList();require(peers.size()>=2&&peers.stream().map(ui->ui.viewport().rootWindow()).distinct().count()>=2,"UI designer did not create independent HWNDs");
+                            first.viewport().captureTo(output.resolve("fiii-ui-native.png").toString());
+                            var manager=(com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl)FileEditorManager.getInstance(project);var file=documents.get(panel);
+                            for(var editor:manager.getWindows())if(editor.getComposite(file)!=null)manager.closeFile(file,editor);
+                            waitFor(()->uiViews.values().stream().noneMatch(ui->ui.identity().id()==doc.id())&&peers.stream().allMatch(ui->ui.viewport().rootWindow()==0)&&ready(),0,()->{
+                                openDocument(doc);waitFor(()->uiViews.values().stream().anyMatch(ui->ui.identity().id()==doc.id()&&ui.viewport().submittedFrames()>3)&&ready(),0,()->{
+                                    record("PASS F-III.1 real UI FileEditor/DirectWrite imported font, independent HWND, close/reopen and renderer release");smokeUiCycles(doc,0);
+                                });
+                            });
+                        });
+                    }));
+                });
+            }));
+    }
+    private static epidemic.editor.GameUiModel.Document smokeUiModel(String encoded){try{return epidemic.editor.GameUiModel.document(encoded);}catch(IOException error){throw new UncheckedIOException(error);}}
+    private void smokeUiDraftDelete(epidemic.editor.GameUiDesigner ui,Runnable next){
+        var model=smokeUiModel(bridge.latest().ui().model());
+        var selected=model.widgets().getLast();
+        var field=(JTextField)named(ui.inspector(),"ui.field.width");
+        require(field!=null,"UI width editor missing");field.setText("invalid");require(ui.hasDrafts(),"UI draft was not recorded");
+        var tree=(JTree)named(ui.component(),"ui.hierarchy");require(tree!=null,"UI hierarchy missing");tree.requestFocusInWindow();
+        later(100,()->{
+            tree.getActionMap().get("delete").actionPerformed(new java.awt.event.ActionEvent(tree,0,"delete"));
+            waitFor(()->ready()&&!ui.hasDrafts()&&bridge.latest().ui().document()==ui.identity().id()&&smokeUiModel(bridge.latest().ui().model()).widgets().size()==model.widgets().size()-1,0,()->{
+                bridge.call(7).whenComplete((restored,error)->edt(()->{
+                    if(error!=null){failure(error);return;}
+                    var widget=smokeUiModel(restored.ui().model()).widgets().stream().filter(w->w.id()==selected.id()).findFirst().orElseThrow();
+                    require(widget.get("width").equals(selected.get("width")),"UI draft was published during Delete/Undo");
+                    saveProject().whenComplete((saved,saveError)->edt(()->{if(saveError!=null){failure(saveError);return;}require(!ui.hasDrafts()&&!saved.snapshot().dirty(),"Deleted UI draft blocked Save");record("PASS F-III.1 invalid width draft + hierarchy Delete/Undo/Save clears orphan and preserves native value");next.run();}));
+                }));
+            });
+        });
+    }
+    private void smokeUiCycles(Bridge.Document doc,int count){
+        if(count==98){record("PASS F-III.1 100 UI preview lifetimes, native surfaces released after every close");recoverSmoke();return;}
+        String panel="ui.canvas:"+Long.toUnsignedString(doc.id());
+        var old=uiViews.values().stream().filter(ui->ui.identity().id()==doc.id()).findFirst().orElseThrow();
+        FileEditorManager.getInstance(project).closeFile(documents.get(panel));
+        waitFor(()->uiViews.values().stream().noneMatch(ui->ui.identity().id()==doc.id())&&old.viewport().rootWindow()==0&&ready(),0,()->{
+            openDocument(doc);waitFor(()->uiViews.values().stream().anyMatch(ui->ui.identity().id()==doc.id()&&ui.viewport().submittedFrames()>2&&ui.viewport().gameUiMetrics()[0]>0)&&ready(),0,()->smokeUiCycles(doc,count+1));
+        });
     }
     private void smokeCloseAllViews(){
         var doc=snapshot.documents().stream().filter(d->d.kind()==0).findFirst().orElseThrow();openDocument(doc);

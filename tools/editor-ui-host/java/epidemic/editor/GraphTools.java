@@ -27,6 +27,9 @@ public final class GraphTools extends JPanel {
     public static final DataFlavor PALETTE_FLAVOR=new DataFlavor(DataFlavor.javaJVMLocalObjectMimeType+";class="+PaletteDrag.class.getName(),"Graph recipe");
     private final JTree paletteTree=new JTree(new DefaultMutableTreeNode("Nodes"));
     private String paletteSignature="";
+    private final JComboBox<Bridge.UiSignal> uiSignals=new JComboBox<>();
+    public void gameUi(Bridge.GameUi ui){refreshing=true;try{uiSignals.removeAllItems();uiSignals.addItem(null);for(var signal:ui.signals())uiSignals.addItem(signal);}finally{refreshing=false;}updateSignalPicker();}
+    private void updateSignalPicker(){uiSignals.setVisible(selected!=null&&graph!=null&&graph.catalogue().stream().anyMatch(t->t.type()==selected.type()&&t.name().equals("Send UI Signal")));}
     private final List<Bridge.GraphTemplate> visible=new ArrayList<>();
     private final JButton numericLock=new JButton("Auto");
     private final JButton apply=Theme.button("Apply",this::apply), create=Theme.button("Add Node",this::create);
@@ -69,7 +72,7 @@ public final class GraphTools extends JPanel {
             }
         } else if(kind.equals("graph.inspector")) {
             var form=new InspectorForm();form.setLayout(new BoxLayout(form,BoxLayout.Y_AXIS));
-            field(form,"Name",name);field(form,"Input default",value);form.add(numericLock);numericLock.setName("graph.numeric-lock");numericLock.setToolTipText("Auto infers connected numeric types; locked nodes require the selected type");numericLock.setIcon(new Icon(){
+            field(form,"Name",name);field(form,"Input default",value);field(form,"UI Signal",uiSignals);uiSignals.addActionListener(e->{if(!refreshing&&canEdit()&&uiSignals.getSelectedItem() instanceof Bridge.UiSignal signal)value.setText(Long.toString(signal.id()));});form.add(numericLock);numericLock.setName("graph.numeric-lock");numericLock.setToolTipText("Auto infers connected numeric types; locked nodes require the selected type");numericLock.setIcon(new Icon(){
                 public int getIconWidth(){return 16;}public int getIconHeight(){return 16;}
                 public void paintIcon(Component c,Graphics g,int x,int y){g=g.create();try{g.translate(x,y);g.setColor(c.getForeground());g.drawRect(3,7,10,7);g.drawArc(5,1,6,10,0,180);if(selected!=null&&Bridge.numericMode(selected)!=0){g.drawLine(5,5,5,7);g.drawLine(11,5,11,7);}else g.drawLine(5,5,5,7);}finally{g.dispose();}}
             });numericLock.addActionListener(e->{if(!canEdit()||selected==null)return;var menu=new JPopupMenu();for(int mode=0;mode<3;mode++){final int choice=mode;final long target=selected.id();var item=new JMenuItem(new String[]{"Auto","Lock i64","Lock f64"}[mode]);item.addActionListener(a->flushDraft().thenRun(()->{if(selected!=null&&selected.id()==target)send("numeric",Long.toUnsignedString(target),Integer.toString(choice));}));menu.add(item);}menu.show(numericLock,0,numericLock.getHeight());});field(form,"Group",group);field(form,"Comment",new JScrollPane(comment));
@@ -156,6 +159,7 @@ public final class GraphTools extends JPanel {
         create.setEnabled(canEdit()&&selectedRecipe()!=null);
     }
     private void load(){
+        updateSignalPicker();
         draft=false;fieldError="";refreshing=true;try{
             name.setText(selected==null?"":selected.name());value.setText(selected==null?"0":Bridge.inputText(selected));comment.setText(selected==null?"":selected.comment());group.setText(selected==null?"":selected.group());
             bookmark.setSelected(selected!=null&&(selected.markers()&1)!=0);breakpoint.setSelected(selected!=null&&(selected.markers()&2)!=0);

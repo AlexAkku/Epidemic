@@ -1,6 +1,6 @@
 # F-III.0 — аудит, baseline и технические решения
 
-**F-III.0-GATE PASS — 21 ноября 2026.** Аудит, четыре ADR, native bootstrap fixture и короткий end-to-end baseline выполнены. Это gate подготовительного этапа; **F-III.1 не начат, общий F-III-GATE не закрыт**. Ни новый Designer, ни game export не заявляются готовыми.
+**F-III.0-GATE PASS — 21 ноября 2026.** Аудит, четыре ADR, native bootstrap fixture и короткий end-to-end baseline выполнены. Это gate подготовительного этапа; **на момент baseline F-III.1 не был начат, общий F-III-GATE не закрыт**. Ни новый Designer, ни game export не заявляются готовыми.
 
 ## Отправная точка
 
@@ -73,7 +73,7 @@ UI Document roundtrip на этом этапе условен в задании 
 
 ## Fixture и фактически выполненные проверки
 
-Общая [FIII_2D_Production_Demo](../../Game/Editor/tests/fixtures/FIII_2D_Production_Demo/README.md) сохранена в source tree: portable descriptor/commits, native Arena documents,3 PNG/immutable cooked images и исходный C# sample. Нет UI mock или Java simulation. Native creation/import/assignment/Save через Bridge; отдельный backend открыл копию и исполнил Graph Rename→Save→Close→Open (тот же ID), Arena Play/Pause/Step(+1 tick)/Stop. C# source сохранён, но на этом этапе заново не компилировался/не регистрировался. Полный F-III demo ещё предстоит расширить без создания второго проекта.
+Общая [FIII_2D_Production_Demo](../../Samples/FIII_2D_Production_Demo/README.md) сохранена в source tree: portable descriptor/commits, native Arena documents,3 PNG/immutable cooked images и исходный C# sample. Нет UI mock или Java simulation. Native creation/import/assignment/Save через Bridge; отдельный backend открыл копию и исполнил Graph Rename→Save→Close→Open (тот же ID), Arena Play/Pause/Step(+1 tick)/Stop. C# source сохранён, но на этом этапе заново не компилировался/не регистрировался. Полный F-III demo ещё предстоит расширить без создания второго проекта.
 
 | Проверка этого этапа | Фактический результат |
 |---|---|
@@ -114,7 +114,7 @@ $jdk = 'C:/Users/Akku/.jdks/ms-21.0.7'
 $classes = Join-Path (Get-Location) '.ai/fiii-fixture-classes'
 $copy = Join-Path (Get-Location) ('.ai/fiii-demo-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $classes | Out-Null
-Copy-Item -LiteralPath 'Game/Editor/tests/fixtures/FIII_2D_Production_Demo' -Destination $copy -Recurse -Force
+Copy-Item -LiteralPath 'Samples/FIII_2D_Production_Demo' -Destination $copy -Recurse -Force
 & "$jdk/bin/javac.exe" --release 21 -encoding UTF-8 -Xlint:all -cp "$editor/app/lib/epidemic.jar" -d $classes tools/editor-ui-host/tests/FiiiBaselineTests.java
 if ($LASTEXITCODE) { throw 'javac failed' }
 & "$editor/runtime/bin/java.exe" '-Djava.awt.headless=true' -cp "$classes;$editor/app/lib/epidemic.jar" FiiiBaselineTests verify "$editor/app/native/EpidemicEditorBackend.exe" $copy '.ai/fiii-demo-logs'
@@ -126,3 +126,7 @@ if ($LASTEXITCODE) { throw 'fixture regression failed' }
 ## Выход этапа
 
 Блокеров **F-III.0 нет**. Новые владельцы/версии, Render/Text/Input, Audio и Export путь назначены; gaps конкретно переданы F-III.1–3. Следующая стадия F-III.1 требует отдельного запуска. Без Computer Use, push и изменений production Runtime/UI. Проверки новых функций и ручной gate F-III.1 этим результатом не заменяются.
+
+## Продолжение baseline
+
+В F-III.1 та же fixture перенесена в `Samples/` для соблюдения managed ownership и расширена UI документами/Font asset. Исторический F-III.0 PASS не является результатом этих новых функций. Текущий статус: [FIII1_REPORT](FIII1_REPORT.md), [ручная приёмка](FIII1_MANUAL_QA.md).

@@ -6,7 +6,7 @@ import javax.imageio.ImageIO;
 
 /** F-III.0 fixture bootstrap/roundtrip through the production private bridge.
  * Run verify on a disposable copy: native Open owns caches and writer locks.
- * No UI document, game UI, audio integration or export is simulated here.
+ * F-III.1 extends this same fixture with UI. No audio/export is simulated here.
  */
 public final class FiiiBaselineTests {
     private static Bridge.Reply await(CompletableFuture<Bridge.Reply> value) throws Exception {
@@ -63,7 +63,8 @@ public final class FiiiBaselineTests {
                 check(snapshot.title().equals("FIII_2D_Production_Demo"),"Wrong project");
                 check(snapshot.documents().stream().filter(d->d.kind()==1).count()>=4,"Missing native Arena prefabs");
                 check(snapshot.documents().stream().anyMatch(d->d.kind()==2),"Missing native Arena Graph");
-                check(snapshot.assets().stream().filter(a->!a.cookedKey().isEmpty()).count()==3,"Missing cooked textures");
+                check(snapshot.assets().stream().filter(a->a.path().endsWith(".png")&&!a.cookedKey().isEmpty()).count()==3,"Missing cooked textures");
+                if(snapshot.documents().stream().anyMatch(d->d.kind()==3))check(snapshot.assets().stream().anyMatch(a->a.path().endsWith("NotoSans.ttf")&&!a.cookedKey().isEmpty())&&Files.isRegularFile(root.resolve("Licenses/NotoSans-OFL.txt")),"UI fixture font/license missing");
                 var graph=snapshot.documents().stream().filter(d->d.kind()==2).findFirst().orElseThrow();
                 await(bridge.call(5,Long.toUnsignedString(graph.id()),graph.name()+" roundtrip"));
                 await(bridge.call(6));

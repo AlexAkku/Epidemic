@@ -40,6 +40,7 @@ void Take(const foundation::Result<void> &result) {
 struct IO {
     runtime::IArchiveWriter *writer = nullptr;
     runtime::IArchiveReader *reader = nullptr;
+    bool extended=true;
 
     void U(std::string_view key, std::uint64_t &value) {
         if (writer)
@@ -332,6 +333,7 @@ void Project(IO &io, ProjectArchive &project, const ProjectSchema &schema,
              runtime::IArchiveFactory &archives) {
     io.Id("id", project.definition.id);
     io.Id("entry", project.definition.entry_scene);
+    if(io.extended)io.Id("entry_ui",project.definition.entry_ui);
     bool have_systems = !project.definition.systems.empty();
     if (io.reader) {
         const auto present = io.reader->IsNull("systems");
@@ -387,7 +389,7 @@ void Project(IO &io, ProjectArchive &project, const ProjectSchema &schema,
         io.S("name", doc.name);
         auto kind = static_cast<std::uint64_t>(doc.Kind());
         io.U("kind", kind);
-        Require(kind <= 2);
+        Require(kind <= 4 && (kind<=2 || io.extended));
         if (io.reader) {
             if (kind == 0)
                 doc.data = composition::SceneCompositionDefinition{};
@@ -395,8 +397,9 @@ void Project(IO &io, ProjectArchive &project, const ProjectSchema &schema,
             else if (kind == 1)
                 doc.data = comp::PrefabDefinition{};
 
-            else
-                doc.data = runtime::graph::GraphDefinition{};
+            else if(kind==2)doc.data = runtime::graph::GraphDefinition{};
+            else if(kind==3)doc.data=composition::ui::Document{};
+            else doc.data=composition::ui::Flow{};
 
         }
 
@@ -405,7 +408,12 @@ void Project(IO &io, ProjectArchive &project, const ProjectSchema &schema,
                 Scene(io, std::get<composition::SceneCompositionDefinition>(doc.data));
             else if (kind == 1)
                 Prefab(io, std::get<comp::PrefabDefinition>(doc.data));
-            else {
+            else if(kind>=3){
+                std::string encoded;
+                if(io.writer)encoded=kind==3?Take(composition::ui::Encode(std::get<composition::ui::Document>(doc.data))):Take(composition::ui::Encode(std::get<composition::ui::Flow>(doc.data)));
+                io.S("ui_v1",encoded);
+                if(io.reader){if(kind==3)doc.data=Take(composition::ui::DecodeDocument(encoded));else doc.data=Take(composition::ui::DecodeFlow(encoded));}
+            } else {
                 auto &graph = std::get<runtime::graph::GraphDefinition>(doc.data);
                 std::vector<std::byte> bytes;
                 if (io.writer)
@@ -494,10 +502,10 @@ foundation::Result<std::vector<std::byte>> WriteProject(ProjectArchive &project,
         auto services = Take(runtime::CreateSerializationServices());
         auto writer = services.archives->CreateWriter();
         Require(writer != nullptr);
-        IO io{writer.get(), nullptr};
-
+        const bool extended=std::any_of(project.definition.documents.begin(),project.definition.documents.end(),[](const auto &d){return static_cast<unsigned>(d.Kind())>=3;});
+        IO io{writer.get(), nullptr,extended};
         Project(io, project, schema, *services.archives);
-        return runtime::EncodeDocument(Take(writer->Finalize(kProjectType, {1, 0, 0})));
+        return runtime::EncodeDocument(Take(writer->Finalize(kProjectType, extended?runtime::SchemaVersion{2,0,0}:runtime::SchemaVersion{1,0,0})));
     } catch (const Failure &failure) {
         return Result::Failure(failure.error);
     }
@@ -525,11 +533,11 @@ foundation::Result<ProjectArchive> ReadProject(std::span<const std::byte> bytes,
     try {
         auto document = Take(runtime::DecodeDocument(bytes));
         Require(document.GetTypeId() == kProjectType &&
-                document.GetSchemaVersion() == runtime::SchemaVersion{1, 0, 0});
+                (document.GetSchemaVersion() == runtime::SchemaVersion{1, 0, 0}||document.GetSchemaVersion() == runtime::SchemaVersion{2, 0, 0}));
         auto services = Take(runtime::CreateSerializationServices());
         auto reader = Take(services.archives->CreateReader(document));
         ProjectArchive project;
-        IO io{nullptr, reader.get()};
+        IO io{nullptr, reader.get(),document.GetSchemaVersion()==runtime::SchemaVersion{2,0,0}};
 
         Project(io, project, schema, *services.archives);
         return Result::Success(std::move(project));

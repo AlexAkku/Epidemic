@@ -81,6 +81,8 @@ class Renderer {
     std::vector<std::pair<D2D1_MATRIX_3X2_F, float>> transforms_;
     void Target();
     IDWriteTextFormat *Font(float size, bool bold = false);
+    struct UiFonts;
+    std::shared_ptr<UiFonts> ui_fonts_;
 
   public:
     Renderer(void *window, std::span<const SpriteEntry> sprites, int atlasResource);
@@ -150,6 +152,12 @@ class Renderer {
     void Texture(RendererTexturePtr texture, float x, float y, float width, float height,
                  float alpha = 1);
     void Image(int resource, float x, float y, float width, float height, float alpha = 1);
+    void RegisterUiFont(std::string key,std::span<const std::byte> bytes);
+    void UiText(std::string_view font,std::wstring_view text,float x,float y,float width,float height,
+                float size,unsigned color,float alpha,bool wrap,unsigned alignment,bool ellipsis=false);
+    void TextureRegion(RendererTexturePtr texture,float x,float y,float width,float height,
+                       float sx,float sy,float sw,float sh,float alpha,bool linear,unsigned tint=0xffffff);
+
     void Sprite(std::string_view name, float x, float y, float size = 256, float alpha = 1,
                 bool platform = false, float height = 256, float rotation = 0);
     void Paragraph(std::wstring_view text, float x, float y, float size, unsigned color,

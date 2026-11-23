@@ -69,6 +69,13 @@ IdSet Ids(const ProjectDefinition &definition) {
                      std::get_if<composition::SceneCompositionDefinition>(&doc.data))
             for (const auto &node : scene->scene.nodes)
                 ids.emplace(raw, node.id.Raw());
+        else if(const auto *ui=std::get_if<composition::ui::Document>(&doc.data)) {
+            for(const auto &w:ui->widgets)ids.emplace(raw,w.id);
+            for(const auto &s:ui->styles)ids.emplace(raw,s.id);
+        } else if(const auto *flow=std::get_if<composition::ui::Flow>(&doc.data)){
+            for(const auto &s:flow->screens)ids.emplace(raw,s.id);
+            for(const auto &t:flow->transitions)ids.emplace(raw,t.id);
+        }
         else if (const auto *graph = std::get_if<runtime::graph::GraphDefinition>(&doc.data)) {
             for (const auto &node : graph->nodes) {
                 ids.emplace(raw, node.id.Raw());
@@ -113,6 +120,7 @@ template <class C> bool Apply(ProjectDefinition &project, const C &command) {
         return true;
     } else if constexpr (std::is_same_v<C, DiscardDocument>) {
         return false; // Requires the native save point; handled by Execute.
+    } else if constexpr(std::is_same_v<C, SetEntryUiFlow>){project.entry_ui=command.document;return true;
     } else if constexpr (std::is_same_v<C, SetEntryScene>) {
         project.entry_scene = command.document;
         return true;
@@ -139,7 +147,7 @@ template <class C> bool Apply(ProjectDefinition &project, const C &command) {
         project.prefab_links.push_back(command.link);
         return true;
     } else if constexpr (std::is_same_v<C, DeleteDocument>) {
-        if (project.entry_scene == command.document ||
+        if (project.entry_scene == command.document || project.entry_ui == command.document ||
             !Erase(project.documents, [&](const auto &doc) { return doc.id == command.document; }))
             return false;
         Erase(project.systems, [&](const auto &system) { return system.scene == command.document; });
@@ -157,6 +165,8 @@ template <class C> bool Apply(ProjectDefinition &project, const C &command) {
             scene->asset_id = copy.id;
         else if (auto *prefab = std::get_if<comp::PrefabDefinition>(&copy.data))
             prefab->id = copy.id.value;
+        else if(auto *ui=std::get_if<composition::ui::Document>(&copy.data))ui->id=copy.id.Raw();
+        else if(auto *flow=std::get_if<composition::ui::Flow>(&copy.data))flow->id=copy.id.Raw();
         else {
             auto &graph = std::get<runtime::graph::GraphDefinition>(copy.data);
             graph.asset_id = copy.id;
@@ -185,7 +195,13 @@ template <class C> bool Apply(ProjectDefinition &project, const C &command) {
                          [&](const auto &value) { return value.id == command.document; });
         if (!doc)
             return false;
-        if constexpr (std::is_same_v<C, RenameDocument>) {
+        if constexpr (std::is_same_v<C, ReplaceUiDocument>) {
+            if(!std::holds_alternative<composition::ui::Document>(doc->data)||command.value.id!=doc->id.Raw())return false;
+            doc->data=command.value;return true;
+        } else if constexpr (std::is_same_v<C, ReplaceUiFlow>) {
+            if(!std::holds_alternative<composition::ui::Flow>(doc->data)||command.value.id!=doc->id.Raw())return false;
+            doc->data=command.value;return true;
+        } else if constexpr (std::is_same_v<C, RenameDocument>) {
             doc->name = command.name;
             return true;
         } else if constexpr (std::is_same_v<C, SetPrefabParameter>) {
@@ -545,7 +561,7 @@ foundation::Result<EditReceipt> EditorProject::Execute(const EditRequest &reques
                     changed.insert(value.document.id.Raw());
                 else if constexpr (std::is_same_v<C, DuplicateDocument>)
                     changed.insert(value.copy.Raw());
-                else if constexpr (!std::is_same_v<C, SetEntryScene>)
+                else if constexpr (!std::is_same_v<C, SetEntryScene> && !std::is_same_v<C,SetEntryUiFlow>)
                     changed.insert(value.document.Raw());
             },
             command);

@@ -1,6 +1,6 @@
 # F-III DATA ADR — native authoring и persistence
 
-21 ноября 2026. Решения приняты для реализации F-III; **новые форматы ещё не реализованы**. Основание: `69f8d4b`, [baseline](FIII_BASELINE.md). F-II остаётся frozen в своём профиле.
+21 ноября 2026. Решения приняты для реализации F-III; **UI Document/Flow реализованы в F-III.1; остальные новые форматы ожидают свои этапы**. Основание: `69f8d4b`, [baseline](FIII_BASELINE.md). F-II остаётся frozen в своём профиле.
 
 ## Владельцы и форматы
 
@@ -42,3 +42,9 @@ Native input router сначала делает UI hit-test/focus по той ж
 ## Минимальный slice и отсрочка UI roundtrip
 
 В F-III.0 безопасный UI Document transaction/save/reopen пока отсутствует: DocumentData и archive знают только три вида, нет native widget validator/compiler. Добавлять пустой JSON «UI документ» означало бы обойти owner. Вместо этого baseline выполняет настоящий native Graph Rename→Save→Close→Open и Arena Play/Pause/Step/Stop на копии общей fixture. Первый implementation slice F-III.1 должен закрыть UI Document schema→EditRequest→Undo→Save→new-process Open→native runtime publication до широкого Canvas batch. Gate F-III.1 этим ADR не закрывается.
+
+## Уточнение реализации F-III.1 — 22 ноября 2026
+
+UI Document/Flow v1 находятся в `Game/Composition/game_ui`; архив EditorProject v2 включает их, reader v1 сохраняется. UI-таблица/quoted DTO — bounded native schema, а не отдельный Java writer. Все изменения идут через Workspace; Java owns только drafts/selection/gesture preview. Compiled draw projection не сохраняется вместо authoring. Snapshot values публикуются после полного native tick и synchronization; debugger partial не подменяет committed публикацию.
+
+Фокус сбрасывается при screen transition/blur; Back сохраняет экранные контролы, но не старый capture. Keyboard routing выполняется по актуальному native focus, а не по задержанному Java DTO. UI gameplay effects queued в тот же Runtime tick/event/ComponentStore. Reusable references/overrides компилируются из тех же UI документов, без второй сохранённой модели. Ограничения и проверки описаны в [FIII1_REPORT](FIII1_REPORT.md); owner gate ещё pending. Export reader/Windows runner проверяются в F-III.3–4.

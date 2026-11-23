@@ -1,4 +1,5 @@
 #include "Epidemic/Game/Editor/editor_project.h"
+#include "ui_validation.h"
 #include "Epidemic/Game/Composition/gameplay.h"
 #include "project_archive.h"
 #include <algorithm>
@@ -257,6 +258,11 @@ ValidatePreparedProject(const ProjectDefinition &definition, const ProjectSchema
             return Result::Failure(valid.GetError());
     }
 
+    if(definition.entry_ui.IsValid()){const auto *entry=Find(definition,definition.entry_ui);if(!entry||entry->Kind()!=DocumentKind::UiFlow)return Result::Failure(Error("ui.entry_flow_missing"));}
+    composition::ui::Documents ui_docs;composition::ui::Flows ui_flows;
+    for(const auto &document:definition.documents){if(const auto *ui=std::get_if<composition::ui::Document>(&document.data))ui_docs.emplace(document.id.Raw(),*ui);if(const auto *flow=std::get_if<composition::ui::Flow>(&document.data))ui_flows.emplace(document.id.Raw(),*flow);}
+    for(const auto &problem:composition::ui::References(ui_docs,ui_flows))if(problem.code=="ui.template_cycle")return Result::Failure(Error(problem.code));
+    const auto bindings=detail::ValidateUiBindings(definition,schema);if(!bindings)return Result::Failure(bindings.GetError());
     auto assets = runtime::CreateAssetServices();
     if (!assets)
         return Result::Failure(assets.GetError());
@@ -264,7 +270,13 @@ ValidatePreparedProject(const ProjectDefinition &definition, const ProjectSchema
         if (!document.id.IsValid() || document.name.empty() || document.name.size() > 256 ||
             !ids.insert(document.id.Raw()).second)
             return Result::Failure(Error("editor.document_identity"));
-        if (document.Kind() == DocumentKind::Graph) {
+        if(const auto *ui=std::get_if<composition::ui::Document>(&document.data)){
+            if(ui->id!=document.id.Raw())return Result::Failure(Error("ui.document_identity"));
+            const auto check=composition::ui::Validate(*ui);if(!check)return Result::Failure(check.GetError());
+        } else if(const auto *flow=std::get_if<composition::ui::Flow>(&document.data)){
+            if(flow->id!=document.id.Raw())return Result::Failure(Error("ui.document_identity"));
+            const auto check=composition::ui::Validate(*flow);if(!check)return Result::Failure(check.GetError());
+        } else if (document.Kind() == DocumentKind::Graph) {
             const auto &graph = std::get<runtime::graph::GraphDefinition>(document.data);
             if (graph.asset_id != document.id)
                 return Result::Failure(Error("editor.document_identity"));
@@ -331,8 +343,9 @@ ValidatePreparedProject(const ProjectDefinition &definition, const ProjectSchema
                     metadata.dependencies.push_back({link.target,true});
             metadata.type = {foundation::StringId::FromString("editor.prefab")};
 
-        } else
-            metadata.type = {foundation::StringId::FromString("editor.graph")};
+        } else if(document.Kind()==DocumentKind::UiDocument)metadata.type={foundation::StringId::FromString("editor.ui.document")};
+        else if(document.Kind()==DocumentKind::UiFlow)metadata.type={foundation::StringId::FromString("editor.ui.flow")};
+        else metadata.type = {foundation::StringId::FromString("editor.graph")};
 
         // Dependencies describe asset edges, not individual placements/behaviors.
         // Several instances may legitimately reference the same required asset.

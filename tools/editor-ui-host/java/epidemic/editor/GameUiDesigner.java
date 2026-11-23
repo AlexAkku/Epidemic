@@ -1,0 +1,246 @@
+package epidemic.editor;
+
+import epidemic.u1.NativeViewport;
+import java.awt.*;
+import java.awt.datatransfer.*;
+import java.awt.dnd.*;
+import java.awt.event.*;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.List;
+import java.util.concurrent.*;
+import java.util.function.*;
+import javax.swing.*;
+import javax.swing.event.*;
+import javax.swing.tree.*;
+
+/** FileEditor content. All persisted edits and geometry come from the native owner. */
+public final class GameUiDesigner implements AutoCloseable {
+    public interface Commands {CompletableFuture<Bridge.Reply> execute(long generation,long revision,int opcode,String...args);}
+    private final Bridge.DocumentKey identity;
+    private final Supplier<Bridge.Reply> latest;
+    private final Commands commands;
+    private final JPanel root=new JPanel(new BorderLayout()),palette=new JPanel(new BorderLayout()),inspector=new JPanel(new BorderLayout());
+    private final NativeViewport canvas;
+    private final JLabel status=new JLabel("Loading native UI document…");
+    private final JTree hierarchy=new JTree(new DefaultMutableTreeNode("UI"));
+    private final LinkedHashSet<Long> selected=new LinkedHashSet<>();
+    private final Map<String,JTextField> editors=new LinkedHashMap<>();
+    private final Map<String,String> drafts=new LinkedHashMap<>();
+    private GameUiModel.Document document;
+    private GameUiModel.Flow flow;
+    private Bridge.GameUi dto=Bridge.GameUi.empty();
+    private final FlowCanvas flowCanvas=new FlowCanvas();
+    private final JScrollPane outline=new JScrollPane(hierarchy);
+    private final JPanel propertyForm=new JPanel();
+    private boolean closed,updating,inspecting,mock=true,livePreview;
+    private CompletableFuture<Bridge.Reply> mutationTail=CompletableFuture.completedFuture(null);
+    private long formWidget,requestedRevision=-1;
+    private String appliedModel="";
+    private boolean treeReady;
+    private double zoom=1,panX,panY;
+    private int paletteKind=4;
+    private double[] start,delta={0,0,0,0,0};
+    private Point startMouse;
+    private long dragGeneration,dragRevision;
+    private Runnable draftChanged=()->{};
+    public void draftChanged(Runnable action){draftChanged=action;}
+    private String tool="Move";
+    private boolean panning;
+    private final JComboBox<String> tools=new JComboBox<>(new String[]{"Move","Resize","Rotate"});
+    private final JCheckBox snap=new JCheckBox("Snap 8",true);
+
+    public GameUiDesigner(Bridge.DocumentKey identity,Supplier<Bridge.Reply> latest,Commands commands){
+        this.identity=identity;this.latest=latest;this.commands=commands;
+        canvas=identity.kind()==3?new NativeViewport():null;
+        root.setMinimumSize(new Dimension(0,0));root.setPreferredSize(new Dimension(640,480));root.setFocusable(true);root.addFocusListener(new FocusAdapter(){public void focusGained(FocusEvent e){if(canvas!=null)canvas.requestFocusInWindow();else flowCanvas.requestFocusInWindow();}});
+        propertyForm.setLayout(new BoxLayout(propertyForm,BoxLayout.Y_AXIS));inspector.setMinimumSize(new Dimension(0,0));inspector.add(new JScrollPane(propertyForm));
+        var bar=Theme.actionRows();bar.add(button("Fit",()->{zoom=1;panX=panY=0;selectionOverlay();}));bar.add(tools);tools.addActionListener(e->tool=Objects.toString(tools.getSelectedItem()));bar.add(snap);
+        var profile=new JComboBox<>(new String[]{"1920 × 1080","1280 × 720","1600 × 1000"});profile.addActionListener(e->{if(updating)return;String[] sizes={"1920,1080,0","1280,720,0","1600,1000,0"};submit("profile",sizes[profile.getSelectedIndex()]);});if(identity.kind()==3)bar.add(profile);
+        var preview=new JComboBox<>(new String[]{"Mock Preview","Live Play"});preview.addActionListener(e->{livePreview=preview.getSelectedIndex()==1;mock=!livePreview;inspect();applyFrame();});if(identity.kind()==3)bar.add(preview);
+        bar.add(button("Undo",()->global(7)));bar.add(button("Redo",()->global(8)));bar.add(button("Save",()->global(6)));
+        if(identity.kind()==4){bar.add(button("Add Screen…",this::addScreen));bar.add(button("Add Transition…",this::addTransition));bar.add(button("Use for Play",()->submit("use")));}
+        status.setPreferredSize(new Dimension(0,24));
+        root.add(bar,BorderLayout.NORTH);status.setBorder(BorderFactory.createEmptyBorder(3,8,3,8));root.add(status,BorderLayout.SOUTH);
+        if(canvas!=null){var split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,outline,canvas);split.setResizeWeight(0);split.setDividerLocation(210);split.setMinimumSize(new Dimension(0,0));outline.setMinimumSize(new Dimension(0,0));canvas.setMinimumSize(new Dimension(0,0));root.add(split);installCanvas();}
+        else root.add(new JScrollPane(flowCanvas));
+        var literalTreeRenderer=new DefaultTreeCellRenderer();literalTreeRenderer.putClientProperty("html.disable",true);hierarchy.setCellRenderer(literalTreeRenderer);hierarchy.setName("ui.hierarchy");hierarchy.setRootVisible(false);hierarchy.getSelectionModel().setSelectionMode(TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION);
+        hierarchy.addTreeSelectionListener(e->{if(updating)return;selected.clear();var paths=hierarchy.getSelectionPaths();if(paths!=null)for(var path:paths){var object=((DefaultMutableTreeNode)path.getLastPathComponent()).getUserObject();if(object instanceof GameUiModel.Widget w)selected.add(w.id());}buildInspector();selectionOverlay();});
+        installHierarchyDrag();buildPalette();installKeys(root);installKeys(hierarchy);
+        root.addHierarchyListener(e->{if((e.getChangeFlags()&HierarchyEvent.SHOWING_CHANGED)!=0&&root.isShowing())inspect();});
+        SwingUtilities.invokeLater(this::inspect);
+    }
+    public JComponent component(){return root;}
+    public JComponent palette(){return palette;}
+    public JComponent inspector(){return inspector;}
+    public JComponent preferredFocus(){return canvas!=null?root:flowCanvas;}
+    public NativeViewport viewport(){return canvas;}
+    public Bridge.DocumentKey identity(){return identity;}
+    public boolean hasDrafts(){return !drafts.isEmpty();}
+    public void cancelDrafts(){drafts.clear();updateFields();draftChanged.run();}
+    private static String id(long id){return Long.toUnsignedString(id);}
+    private JButton button(String label,Runnable run){var b=new JButton(label);b.addActionListener(e->run.run());return b;}
+    private boolean editable(){var r=latest.get();return !closed&&r!=null&&r.snapshot()!=null&&r.generation()==identity.generation()&&r.snapshot().project()==identity.project()&&!r.snapshot().playing();}
+    private void problem(Throwable error){Throwable actual=error;while(actual.getCause()!=null)actual=actual.getCause();status.setText(actual.getMessage());status.setForeground(Theme.ERROR);}
+    private CompletableFuture<Bridge.Reply> submit(String action,String...args){
+        var reply=latest.get();if(reply==null||reply.snapshot()==null)return CompletableFuture.failedFuture(new IOException("UI disconnected"));
+        if(!action.equals("inspect")&&!editable())return CompletableFuture.failedFuture(new IOException("UI authoring is read-only during Play or reconnect"));
+        var values=new ArrayList<String>();values.add(action);values.add(id(identity.id()));values.addAll(Arrays.asList(args));
+        CompletableFuture<Bridge.Reply> future;
+        if(action.equals("inspect"))future=commands.execute(reply.generation(),reply.snapshot().revision(),44,values.toArray(String[]::new));
+        else {future=mutationTail.handle((previous,error)->null).thenCompose(ignored->{var current=latest.get();if(current==null||current.generation()!=identity.generation()||current.snapshot()==null||current.snapshot().project()!=identity.project())return CompletableFuture.failedFuture(new IOException("ui.stale_view"));return commands.execute(current.generation(),current.snapshot().revision(),44,values.toArray(String[]::new));});mutationTail=future;}
+
+        future.whenComplete((r,error)->SwingUtilities.invokeLater(()->{if(closed)return;if(error!=null)problem(error);else refresh(r);}));return future;
+    }
+    private void global(int operation){var r=latest.get();if(r==null||r.snapshot()==null)return;commands.execute(r.generation(),r.snapshot().revision(),operation).whenComplete((v,e)->{if(e!=null)SwingUtilities.invokeLater(()->problem(e));});}
+    private void inspect(){if(closed||inspecting)return;var r=latest.get();if(r==null||r.snapshot()==null)return;inspecting=true;requestedRevision=r.snapshot().revision();submit("inspect",mock?"mock":"live").whenComplete((v,e)->SwingUtilities.invokeLater(()->inspecting=false));}
+    public void refresh(Bridge.Reply reply){
+        if(closed||reply==null||reply.snapshot()==null)return;
+        if(reply.generation()!=identity.generation()||reply.snapshot().project()!=identity.project()){status.setText("Project changed — reopen document");return;}
+        dto=reply.ui();lockForm(propertyForm,!editable());
+        if(dto.document()==identity.id()&&!dto.model().isEmpty())try{
+            if(!appliedModel.equals(dto.model())){appliedModel=dto.model();if(identity.kind()==3)document=GameUiModel.document(dto.model());else flow=GameUiModel.flow(dto.model());refreshTree();if(!editors.values().stream().anyMatch(Component::hasFocus))buildInspector();flowCanvas.repaint();}
+            else updateFields();
+            applyFrame();status.setForeground(dto.problems().isEmpty()?Theme.SECONDARY:Theme.WARNING);
+            status.setText(dto.problems().isEmpty()?(reply.snapshot().playing()?"Authoring locked during Play":"Native document · drag commits one Undo step") : dto.problems().getFirst());
+        }catch(Exception e){problem(e);}
+        else if(root.isShowing()&&reply.snapshot().revision()!=requestedRevision)inspect();
+    }
+    private static void lockForm(Container container,boolean lock){for(Component child:container.getComponents()){if(child instanceof JComponent component){Object previous=component.getClientProperty("ui.enabledBeforePlay");if(lock&&previous==null){component.putClientProperty("ui.enabledBeforePlay",component.isEnabled());component.setEnabled(false);}else if(!lock&&previous instanceof Boolean enabled){component.setEnabled(enabled);component.putClientProperty("ui.enabledBeforePlay",null);}}if(child instanceof Container nested)lockForm(nested,lock);}}
+    private void applyFrame(){
+        if(canvas==null||document==null||closed)return;var reply=latest.get();if(reply==null||reply.snapshot()==null)return;
+        String frame=livePreview?dto.live():dto.preview();if(frame.isEmpty())return;
+        String base=reply.snapshot().storage()==2?Path.of(reply.snapshot().path()).getParent().toString():"";
+        if(!base.isEmpty())canvas.projectScene(base,List.of());canvas.gameUi(base,frame);selectionOverlay();
+    }
+    private void refreshTree(){
+        if(document==null)return;updating=true;Point old=outline.getViewport().getViewPosition();var expanded=new HashSet<Long>();for(int row=0;row<hierarchy.getRowCount();row++)if(hierarchy.isExpanded(row)){var path=hierarchy.getPathForRow(row);if(path!=null&&path.getLastPathComponent() instanceof DefaultMutableTreeNode node&&node.getUserObject() instanceof GameUiModel.Widget value)expanded.add(value.id());}
+        var nodes=new LinkedHashMap<Long,DefaultMutableTreeNode>();for(var w:document.widgets())nodes.put(w.id(),new DefaultMutableTreeNode(w));
+        int draftCount=drafts.size();drafts.keySet().removeIf(token->!nodes.containsKey(Long.parseUnsignedLong(token.substring(0,token.indexOf(':')))));if(drafts.size()!=draftCount)draftChanged.run();
+        var rootNode=new DefaultMutableTreeNode("UI");for(var w:document.widgets()){var parent=nodes.get(w.parent());if(parent==null)rootNode.add(nodes.get(w.id()));else parent.add(nodes.get(w.id()));}
+        hierarchy.setModel(new DefaultTreeModel(rootNode));for(var entry:nodes.entrySet())if(!treeReady||expanded.contains(entry.getKey()))hierarchy.expandPath(new TreePath(entry.getValue().getPath()));treeReady=true;
+        selected.removeIf(value->!nodes.containsKey(value));if(selected.isEmpty()&&document.widgets().size()>1)selected.add(document.widgets().getLast().id());
+        hierarchy.setSelectionPaths(selected.stream().map(nodes::get).filter(Objects::nonNull).map(n->new TreePath(n.getPath())).toArray(TreePath[]::new));outline.getViewport().setViewPosition(old);updating=false;
+    }
+    private GameUiModel.Widget widget(){return document==null?null:document.widgets().stream().filter(w->selected.contains(w.id())).findFirst().orElse(null);}
+    private void select(long value,boolean add){if(!add)selected.clear();if(value!=0){if(add&&!selected.add(value))selected.remove(value);else selected.add(value);}refreshTree();buildInspector();selectionOverlay();}
+    private void selectionOverlay(){if(canvas==null)return;var values=new double[]{delta[0],delta[1],delta[2],delta[3],delta[4],zoom,panX,panY};canvas.uiSelection(selected.stream().mapToLong(Long::longValue).toArray(),values);}
+    private String selectedIds(){return selected.stream().map(GameUiDesigner::id).reduce((a,b)->a+","+b).orElse("");}
+    private void shortcut(String action){if(action.equals("paste")){if(document!=null)submit("paste",id(widget()!=null&&Set.of(0,1,10,11,12,13).contains(widget().kind())?widget().id():widget()!=null?widget().parent():document.root()));return;}if(selected.isEmpty())return;submit(action,selectedIds());}
+    private void installKeys(JComponent component){
+        for(var pair:new String[][]{{"control C","copy"},{"control X","cut"},{"control V","paste"},{"control D","duplicate"},{"DELETE","delete"}}){component.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(pair[0]),pair[1]);component.getActionMap().put(pair[1],new AbstractAction(){private static final long serialVersionUID=1L;public void actionPerformed(ActionEvent e){var owner=KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();if(owner instanceof javax.swing.text.JTextComponent)return;shortcut(pair[1]);}});}
+    }
+    private void buildPalette(){
+        var rootNode=new DefaultMutableTreeNode("Widgets");
+        for(var category:new int[][]{{1,10,11,12,13},{2,3,5},{4,6,7,8,9},{14}}){var branch=new DefaultMutableTreeNode(category[0]==1?"Layout":category[0]==2?"Display":category[0]==4?"Controls":"Reusable");rootNode.add(branch);for(int kind:category)branch.add(new DefaultMutableTreeNode(kind));}
+        var tree=new JTree(rootNode);tree.setRootVisible(false);tree.setCellRenderer(new DefaultTreeCellRenderer(){private static final long serialVersionUID=1L;public Component getTreeCellRendererComponent(JTree owner,Object value,boolean selected,boolean expanded,boolean leaf,int row,boolean focus){super.getTreeCellRendererComponent(owner,value,selected,expanded,leaf,row,focus);if(value instanceof DefaultMutableTreeNode n&&n.getUserObject() instanceof Integer kind)setText(GameUiModel.KINDS[kind]);return this;}});
+        tree.addTreeSelectionListener(e->{var n=tree.getLastSelectedPathComponent();if(n instanceof DefaultMutableTreeNode node&&node.getUserObject() instanceof Integer kind)paletteKind=kind;});
+        tree.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){if(e.getClickCount()==2)addWidget(paletteKind,40,40);}});
+        tree.setDragEnabled(true);tree.setTransferHandler(new TransferHandler(){private static final long serialVersionUID=1L;public int getSourceActions(JComponent c){return COPY;}protected Transferable createTransferable(JComponent c){return new StringSelection("EPUI-WIDGET:"+paletteKind);}});
+        palette.add(new JScrollPane(tree));var actions=Theme.actionRows();actions.add(button("Add Widget",()->addWidget(paletteKind,40,40)));palette.add(actions,BorderLayout.SOUTH);
+    }
+    private void addWidget(int kind,double x,double y){if(document!=null)submit("add",Integer.toString(kind),id(document.root()),Double.toString(x),Double.toString(y));}
+    private record HierarchyDrag(long generation,long project,long document,long revision,String ids){}
+    private static final DataFlavor HIERARCHY_FLAVOR=new DataFlavor(DataFlavor.javaJVMLocalObjectMimeType+";class="+HierarchyDrag.class.getName(),"UI hierarchy");
+    private void installHierarchyDrag(){
+        hierarchy.setDragEnabled(true);hierarchy.setDropMode(DropMode.ON);hierarchy.setTransferHandler(new TransferHandler(){private static final long serialVersionUID=1L;
+            public int getSourceActions(JComponent c){return MOVE;}
+            protected Transferable createTransferable(JComponent c){var reply=latest.get();var value=new HierarchyDrag(identity.generation(),identity.project(),identity.id(),reply.snapshot().revision(),selectedIds());return new Transferable(){public DataFlavor[] getTransferDataFlavors(){return new DataFlavor[]{HIERARCHY_FLAVOR};}public boolean isDataFlavorSupported(DataFlavor f){return HIERARCHY_FLAVOR.equals(f);}public Object getTransferData(DataFlavor f)throws UnsupportedFlavorException{if(!isDataFlavorSupported(f))throw new UnsupportedFlavorException(f);return value;}};}
+            public boolean canImport(TransferSupport support){return editable()&&support.isDrop()&&support.isDataFlavorSupported(HIERARCHY_FLAVOR);}
+            public boolean importData(TransferSupport support){if(!canImport(support))return false;try{var value=(HierarchyDrag)support.getTransferable().getTransferData(HIERARCHY_FLAVOR);var current=latest.get();var target=(JTree.DropLocation)support.getDropLocation();if(value.generation()!=identity.generation()||value.project()!=identity.project()||value.document()!=identity.id()||value.revision()!=current.snapshot().revision()||target.getPath()==null)return false;var node=(DefaultMutableTreeNode)target.getPath().getLastPathComponent();if(!(node.getUserObject() instanceof GameUiModel.Widget w))return false;submit("reparent",value.ids(),id(w.id()));return true;}catch(Exception e){problem(e);return false;}}
+        });
+    }
+    private void installCanvas(){
+        var mouse=new MouseAdapter(){
+            public void mousePressed(MouseEvent e){canvas.requestFocusInWindow();if(e.isPopupTrigger()){popup(e);return;}panning=SwingUtilities.isMiddleMouseButton(e);startMouse=e.getPoint();if(panning)return;var current=latest.get();dragGeneration=current==null?0:current.generation();dragRevision=current==null||current.snapshot()==null?0:current.snapshot().revision();start=canvas.uiPoint(e.getX(),e.getY());long hit=canvas.uiPick(e.getX(),e.getY(),true);if(!selected.contains(hit)||e.isControlDown())select(hit,e.isControlDown());}
+            public void mouseDragged(MouseEvent e){if(startMouse==null)return;if(panning){panX+=(e.getX()-startMouse.x)/(double)Math.max(1,canvas.getWidth());panY+=(e.getY()-startMouse.y)/(double)Math.max(1,canvas.getHeight());startMouse=e.getPoint();selectionOverlay();return;}if(start==null)return;var point=canvas.uiPoint(e.getX(),e.getY());double dx=point[0]-start[0],dy=point[1]-start[1];delta=tool.equals("Resize")?new double[]{0,0,dx,dy,0}:tool.equals("Rotate")?new double[]{0,0,0,0,dx*.3}:new double[]{dx,dy,0,0,0};selectionOverlay();}
+            public void mouseReleased(MouseEvent e){if(e.isPopupTrigger()){popup(e);return;}if(start!=null&&!panning&&Arrays.stream(delta).anyMatch(n->n!=0)&&!selected.isEmpty())commands.execute(dragGeneration,dragRevision,44,"gesture",id(identity.id()),selectedIds(),delta[0]+","+delta[1]+","+delta[2]+","+delta[3]+","+delta[4]+","+(snap.isSelected()?8:0)).whenComplete((reply,error)->SwingUtilities.invokeLater(()->{if(error!=null)problem(error);}));start=null;startMouse=null;panning=false;delta=new double[5];selectionOverlay();}
+            public void mouseWheelMoved(MouseWheelEvent e){zoom=Math.clamp(zoom*Math.pow(1.1,-e.getPreciseWheelRotation()),.1,8);selectionOverlay();e.consume();}
+        };canvas.addMouseListener(mouse);canvas.addMouseMotionListener(mouse);canvas.addMouseWheelListener(mouse);
+        canvas.addKeyListener(new KeyAdapter(){public void keyPressed(KeyEvent e){if(e.getKeyCode()==KeyEvent.VK_ESCAPE){start=null;delta=new double[5];selectionOverlay();e.consume();return;}String action=e.getKeyCode()==KeyEvent.VK_DELETE?"delete":e.isControlDown()?switch(e.getKeyCode()){case KeyEvent.VK_C->"copy";case KeyEvent.VK_X->"cut";case KeyEvent.VK_V->"paste";case KeyEvent.VK_D->"duplicate";default->null;}:null;if(action!=null){shortcut(action);e.consume();}}});
+        new DropTarget(canvas,DnDConstants.ACTION_COPY,new DropTargetAdapter(){public void dragOver(DropTargetDragEvent e){if(editable())e.acceptDrag(DnDConstants.ACTION_COPY);else e.rejectDrag();}public void drop(DropTargetDropEvent e){try{if(!editable()){e.rejectDrop();return;}e.acceptDrop(DnDConstants.ACTION_COPY);var t=e.getTransferable();var point=canvas.uiPoint(e.getLocation().x,e.getLocation().y);if(t.isDataFlavorSupported(DataFlavor.stringFlavor)){String text=(String)t.getTransferData(DataFlavor.stringFlavor);if(text.startsWith("EPUI-WIDGET:")){addWidget(Integer.parseInt(text.substring(12)),point[0],point[1]);e.dropComplete(true);return;}}
+            var asset=UiPanels.uiResource(t,latest.get());long target=canvas.uiPick(e.getLocation().x,e.getLocation().y,true);if(asset!=null&&target!=0){String path=asset.path().toLowerCase(Locale.ROOT);submit("set",id(target),path.endsWith(".ttf")||path.endsWith(".otf")?"font":"image",id(asset.id()));e.dropComplete(true);}else e.dropComplete(false);
+        }catch(Exception error){problem(error);e.dropComplete(false);}}});
+    }
+    private void popup(MouseEvent event){var menu=new JPopupMenu();var add=new JMenu("Add");for(int kind=1;kind<GameUiModel.KINDS.length;kind++){final int type=kind;var item=new JMenuItem(GameUiModel.KINDS[kind]);item.addActionListener(e->{var point=canvas.uiPoint(event.getX(),event.getY());addWidget(type,point[0],point[1]);});add.add(item);}menu.add(add);for(String action:List.of("copy","cut","paste","duplicate","delete","group","ungroup")){var item=new JMenuItem(action);item.addActionListener(e->shortcut(action));menu.add(item);}var align=new JMenu("Align");for(String mode:List.of("left","center","top","middle")){var item=new JMenuItem(mode);item.addActionListener(e->submit("align",selectedIds(),mode));align.add(item);}menu.add(align);menu.show(canvas,event.getX(),event.getY());}
+    private void section(String title){var label=new JLabel(title);label.setBorder(BorderFactory.createEmptyBorder(12,8,4,8));label.setForeground(Theme.SECONDARY);label.setAlignmentX(Component.LEFT_ALIGNMENT);propertyForm.add(label);}
+    private void row(String label,JComponent control){var panel=new JPanel(new BorderLayout(6,2));panel.setBorder(BorderFactory.createEmptyBorder(2,8,2,8));panel.add(new JLabel(label),BorderLayout.NORTH);panel.add(control);panel.setAlignmentX(Component.LEFT_ALIGNMENT);panel.setMaximumSize(new Dimension(Integer.MAX_VALUE,control instanceof JScrollPane?100:65));propertyForm.add(panel);}
+    private void field(String key,String label,String value){boolean color=Set.of("background","foreground","border","hover","pressed","disabled","focus").contains(key);var text=new JTextField(color?String.format("#%08X",Long.parseUnsignedLong(value)):value);text.setName("ui.field."+key);text.setMinimumSize(new Dimension(0,24));editors.put(key,text);row(label,text);text.getDocument().addDocumentListener(new DocumentListener(){private void changed(){if(!updating){drafts.put(id(formWidget)+":"+key,text.getText());draftChanged.run();}}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){changed();}});text.addActionListener(e->commit(key));text.getInputMap().put(KeyStroke.getKeyStroke("ESCAPE"),"ui.revert");text.getActionMap().put("ui.revert",new AbstractAction(){private static final long serialVersionUID=1L;public void actionPerformed(ActionEvent e){drafts.remove(id(formWidget)+":"+key);updateFields();draftChanged.run();}});}
+    private CompletableFuture<Bridge.Reply> commit(String key){return commitField(formWidget,key);}
+    private CompletableFuture<Bridge.Reply> commitField(long widget,String key){
+        String token=id(widget)+":"+key,value=drafts.get(token);if(value==null)return CompletableFuture.completedFuture(latest.get());
+        return submit("set",id(widget),key,value).whenComplete((r,e)->SwingUtilities.invokeLater(()->{if(e==null&&Objects.equals(drafts.get(token),value))drafts.remove(token);var field=widget==formWidget?editors.get(key):null;if(field!=null)field.setBorder(e==null?UIManager.getBorder("TextField.border"):BorderFactory.createLineBorder(Theme.ERROR));draftChanged.run();}));
+    }
+    public CompletableFuture<Void> commitDrafts(){CompletableFuture<Void> result=mutationTail.handle((r,e)->null);for(String token:List.copyOf(drafts.keySet())){int colon=token.indexOf(':');long widget=Long.parseUnsignedLong(token.substring(0,colon));String key=token.substring(colon+1);result=result.thenCompose(v->commitField(widget,key).thenAccept(ignored->{}));}return result;}
+    private void updateFields(){var w=widget();if(w==null)return;updating=true;for(var entry:editors.entrySet())if(!drafts.containsKey(id(w.id())+":"+entry.getKey())&&!entry.getValue().hasFocus())entry.getValue().setText(Set.of("background","foreground","border","hover","pressed","disabled","focus").contains(entry.getKey())?String.format("#%08X",Long.parseUnsignedLong(w.get(entry.getKey()))):w.get(entry.getKey()));updating=false;}
+    private void setMany(String... pairs){if(widget()==null)return;var encoded=new StringBuilder();for(int i=0;i<pairs.length;i+=2)encoded.append(pairs[i]).append(' ').append('"').append(pairs[i+1].replace("\\","\\\\").replace("\"","\\\"")).append('"').append(' ');submit("properties",id(widget().id()),encoded.toString());}
+    private void set(String key,String value){if(widget()!=null)submit("set",id(widget().id()),key,value);}
+    private <T> void choose(String label,List<T> choices,Consumer<T> selected){var combo=new JComboBox<T>();combo.addItem(null);for(T item:choices)combo.addItem(item);combo.setRenderer(new DefaultListCellRenderer(){private static final long serialVersionUID=1L;{putClientProperty("html.disable",true);}public Component getListCellRendererComponent(JList<?> owner,Object value,int index,boolean selected,boolean focused){return super.getListCellRendererComponent(owner,value==null?"Choose…":value instanceof Bridge.Document d?d.name():value instanceof Bridge.Asset a?Path.of(a.path()).getFileName().toString():value,index,selected,focused);}});combo.addActionListener(e->{if(!updating&&combo.getSelectedIndex()>0)selected.accept(combo.getItemAt(combo.getSelectedIndex()));});row(label,combo);}
+    private void buildInspector(){
+        var w=widget();formWidget=w==null?0:w.id();editors.clear();propertyForm.removeAll();
+        if(identity.kind()==4){section("UI Flow");propertyForm.add(button("Add Screen…",this::addScreen));propertyForm.add(button("Add Transition…",this::addTransition));if(flow!=null){choose("Entry Screen",flow.screens(),s->submit("entry",id(s.id())));choose("Edit Screen",flow.screens(),this::editScreen);choose("Delete Transition",flow.transitions(),t->submit("delete",id(t.id())));}propertyForm.revalidate();propertyForm.repaint();return;}
+        if(w==null){section("Select a widget in Canvas or hierarchy");return;}
+        section(GameUiModel.KINDS[w.kind()]);for(String key:List.of("name","text","accessibility","localization"))field(key,key,w.get(key));
+        for(String key:List.of("visible","enabled","clip","blocksInput")){var check=new JCheckBox(key,w.get(key).equals("1"));check.addActionListener(e->set(key,check.isSelected()?"1":"0"));row("",check);}
+        section("Layout / anchors");for(String key:List.of("x","y","width","height","rotation","anchorMinX","anchorMinY","anchorMaxX","anchorMaxY","pivotX","pivotY","minWidth","minHeight","maxWidth","maxHeight","padding","spacing","columns","order","opacity"))field(key,key,w.get(key));
+        choose("Size mode",List.of("Fixed","Stretch","Content"),s->set("sizeMode",Integer.toString(List.of("Fixed","Stretch","Content").indexOf(s))));
+        choose("Parent",document.widgets().stream().filter(v->v.id()!=w.id()).toList(),p->set("parent",id(p.id())));
+        section("Binding");choose("Native Schema field",dto.bindings(),b->set("binding",b.encoded()));row("",button("Clear Binding",()->set("clearBinding","1")));choose("Binding target",List.of("Auto","Text","Value","Visible","Enabled"),v->set("bindingTarget",Integer.toString(List.of("Auto","Text","Value","Visible","Enabled").indexOf(v))));choose("Progress maximum",dto.bindings().stream().filter(b->b.kind()<2).toList(),b->set("maximumBinding",b.encoded()));
+        var twoWay=new JCheckBox("Two-way runtime field",w.get("twoWay").equals("1"));twoWay.setEnabled(Set.of(6,7,9,14).contains(w.kind()));twoWay.addActionListener(e->set("twoWay",twoWay.isSelected()?"1":"0"));row("",twoWay);
+        for(String key:List.of("minimum","maximum","value","step","maxLength"))field(key,key,w.get(key));field("options",w.kind()==9?"Placeholder":"Dropdown options (separate with |)",w.get("options").replace("\n","|"));
+        section("Action");choose("OnClick / OnChange",List.of(GameUiModel.ACTIONS),action->set("action",Integer.toString(List.of(GameUiModel.ACTIONS).indexOf(action))));
+        var screens=new ArrayList<GameUiModel.Screen>();for(String encoded:dto.flows())try{var candidate=GameUiModel.flow(encoded);if(candidate.id()==dto.entryFlow())screens.addAll(candidate.screens());}catch(IOException error){problem(error);}choose("Target Screen",screens,s->set("targetScreen",id(s.id())));
+        var scopes=new LinkedHashMap<Long,Bridge.UiBinding>();for(var b:dto.bindings()){if(b.placement()!=0)scopes.putIfAbsent(b.placement(),b);}choose("Live Entity scope",List.copyOf(scopes.values()),b->set("targetPlacement",id(b.placement())));
+        if(w.get("bindingField").startsWith("@graph:"))choose("Graph binding Entity scope",List.copyOf(scopes.values()),b->set("binding",id(b.placement())+","+w.get("bindingNode")+","+w.get("bindingComponent")+","+w.get("bindingPart")+":"+w.get("bindingField")));
+        choose("Graph / C# route",dto.events(),event->{setMany("targetPlacement",id(event.placement()),"event","event:"+id(event.id()),"action","8");});
+        choose("Native operation",dto.operations(),operation->setMany("event",operation.id(),"action","9"));choose("UI Signal",dto.signals(),signal->setMany("event",signal.name(),"action","11"));
+        field("argument","Argument / purchase cost",w.get("argument"));
+        var reply=latest.get();if(reply!=null&&reply.snapshot()!=null)choose("Purchase Prefab",reply.snapshot().documents().stream().filter(d->d.kind()==1).toList(),d->setMany("targetPrefab",id(d.id()),"action","10"));
+        section("Assets");if(reply!=null&&reply.snapshot()!=null){choose("Image",reply.snapshot().assets().stream().filter(UiPanels::texture).toList(),a->set("image",id(a.id())));choose("Font (TTF / OTF)",reply.snapshot().assets().stream().filter(a->a.path().toLowerCase(Locale.ROOT).endsWith(".ttf")||a.path().toLowerCase(Locale.ROOT).endsWith(".otf")).toList(),a->set("font",id(a.id())));}
+        row("",button("Clear Image",()->set("image","0")));row("",button("Clear Font",()->set("font","0")));choose("Sprite Region",dto.regions().stream().filter(r->r.image()==GameUiModel.unsigned(w.get("image"))).toList(),r->set("region",id(r.id())));row("",button("Whole image",()->set("region","0")));
+        if(w.kind()==10)choose("Scroll axis",List.of("Vertical","Horizontal"),axis->set("imageMode",axis.equals("Vertical")?"0":"1"));
+        if(w.kind()==5)choose("Fill direction",List.of("Horizontal","Vertical"),axis->set("imageMode",axis.equals("Horizontal")?"0":"1"));
+        if(w.kind()==3||w.kind()==14)choose("Image fit",List.of("Contain","Fill","Stretch","Nine Slice"),s->set("imageMode",Integer.toString(List.of("Contain","Fill","Stretch","Nine Slice").indexOf(s))));
+        choose("Text alignment",List.of("Left","Center","Right"),s->set("textAlign",Integer.toString(List.of("Left","Center","Right").indexOf(s))));
+        choose("Text overflow",List.of("Wrap","Clip","Ellipsis"),s->set("textOverflow",Integer.toString(List.of("Wrap","Clip","Ellipsis").indexOf(s))));
+        section("Styles / theme");choose("Style",document.styles(),s->setMany("style",id(s.id()),"styleOverride","0"));row("",button("Create Style…",()->{String name=JOptionPane.showInputDialog(root,"Style name","Style");if(name!=null)submit("style-add",name);}));
+        for(String key:List.of("fontSize","radius","background","foreground","border","hover","pressed","disabled","focus"))field(key,key+(key.equals("fontSize")||key.equals("radius")?"":" (#AARRGGBB)"),w.get(key));
+        choose("Edit shared style",document.styles(),this::editStyle);
+        section("Reusable widget");choose("Link template",dto.templates().stream().filter(t->t.document()!=identity.id()).toList(),t->setMany("templateDocument",id(t.document()),"templateWidget",id(t.widget())));row("",button("Clear template",()->setMany("templateDocument","0","templateWidget","0")));
+        if(!drafts.isEmpty()){updating=true;for(var d:drafts.entrySet())if(d.getKey().startsWith(id(formWidget)+":")){String key=d.getKey().substring(d.getKey().indexOf(':')+1);if(editors.containsKey(key))editors.get(key).setText(d.getValue());}updating=false;}
+        lockForm(propertyForm,!editable());propertyForm.revalidate();propertyForm.repaint();
+    }
+    private record StyleAsset(Bridge.Asset asset){public String toString(){return asset==null?"None":Path.of(asset.path()).getFileName().toString();}}
+    private void editStyle(GameUiModel.Style style){
+        String[] keys={"name","font","image","fontSize","radius","padding","spacing","background","foreground","border","hover","pressed","disabled","focus"};String key=(String)JOptionPane.showInputDialog(root,"Shared property","Style",JOptionPane.PLAIN_MESSAGE,null,keys,keys[0]);if(key==null)return;
+        if(key.equals("font")||key.equals("image")){
+            var reply=latest.get();if(reply==null||reply.snapshot()==null)return;
+            var assets=new ArrayList<StyleAsset>();assets.add(new StyleAsset(null));reply.snapshot().assets().stream().filter(a->!a.trashed()).filter(a->key.equals("image")?UiPanels.texture(a):a.path().toLowerCase(Locale.ROOT).endsWith(".ttf")||a.path().toLowerCase(Locale.ROOT).endsWith(".otf")).map(StyleAsset::new).forEach(assets::add);
+            Object chosen=JOptionPane.showInputDialog(root,"Shared "+key,"Style",JOptionPane.PLAIN_MESSAGE,null,assets.toArray(),assets.getFirst());if(chosen instanceof StyleAsset asset)submit("style-set",id(style.id()),key,id(asset.asset()==null?0:asset.asset().id()));return;
+        }
+        String value=JOptionPane.showInputDialog(root,"New "+key);if(value!=null)submit("style-set",id(style.id()),key,value);
+    }
+    private void addScreen(){var r=latest.get();if(r==null||r.snapshot()==null)return;var choices=r.snapshot().documents().stream().filter(d->d.kind()==3).toList();if(choices.isEmpty()){status.setText("Create a UI Document in Project Explorer first");return;}chooseDocument("UI Document",choices,doc->{String name=JOptionPane.showInputDialog(root,"Screen name",doc.name());if(name!=null)submit("screen",id(doc.id()),name,JOptionPane.showConfirmDialog(root,"Modal screen / blocks gameplay?","Screen",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION?"1":"0");});}
+
+    private void editScreen(GameUiModel.Screen screen){String[] keys={"name","document","modal","Delete Screen"};String key=(String)JOptionPane.showInputDialog(root,"Property","Screen",JOptionPane.PLAIN_MESSAGE,null,keys,keys[0]);if(key==null)return;if(key.equals("Delete Screen")){submit("delete",id(screen.id()));return;}if(key.equals("document")){var r=latest.get();if(r==null)return;chooseDocument("UI Document",r.snapshot().documents().stream().filter(d->d.kind()==3).toList(),d->submit("screen-set",id(screen.id()),key,id(d.id())));return;}String value=JOptionPane.showInputDialog(root,key,key.equals("modal")?(screen.modal()?"1":"0"):screen.name());if(value!=null)submit("screen-set",id(screen.id()),key,value);}
+    private record DocumentChoice(Bridge.Document value){public String toString(){return value.name();}}
+    private void chooseDocument(String title,List<Bridge.Document> choices,Consumer<Bridge.Document> use){var items=choices.stream().map(DocumentChoice::new).toArray();var value=JOptionPane.showInputDialog(root,title,title,JOptionPane.PLAIN_MESSAGE,null,items,items.length==0?null:items[0]);if(value instanceof DocumentChoice item)use.accept(item.value());}
+
+    private void addTransition(){if(flow==null||flow.screens().isEmpty())return;
+        var source=new JComboBox<>(flow.screens().toArray(GameUiModel.Screen[]::new));var target=new JComboBox<>(flow.screens().toArray(GameUiModel.Screen[]::new));
+        var event=new JComboBox<>(new String[]{"ButtonClick","GameStarted","OnEnter","OnExit","GamePaused","GameResumed","PlayerDied","WaveCompleted","Signal"});
+        var widget=new JComboBox<>(dto.templates().toArray(Bridge.UiTemplate[]::new));var custom=new JTextField();var scope=new JComboBox<Bridge.UiBinding>();scope.addItem(null);var scopeIds=new HashSet<Long>();for(var binding:dto.bindings())if(binding.placement()!=0&&scopeIds.add(binding.placement()))scope.addItem(binding);var predicate=new JComboBox<Bridge.UiBinding>();predicate.addItem(null);for(var binding:dto.bindings())predicate.addItem(binding);
+        var action=new JComboBox<>(new String[]{"Go To Screen","Push Overlay","Back"});var panel=new JPanel(new GridLayout(0,1,4,4));for(JComponent c:List.of(new JLabel("Source"),source,new JLabel("Target"),target,new JLabel("Event"),event,new JLabel("Widget (ButtonClick)"),widget,new JLabel("Signal name"),custom,new JLabel("Entity scope (optional)"),scope,new JLabel("Optional native predicate field"),predicate,action))panel.add(c);
+        if(JOptionPane.showConfirmDialog(root,panel,"Add Transition",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        var from=(GameUiModel.Screen)source.getSelectedItem();var to=(GameUiModel.Screen)target.getSelectedItem();var w=(Bridge.UiTemplate)widget.getSelectedItem();String signal=Objects.toString(event.getSelectedItem());if(signal.equals("ButtonClick"))signal+=":"+(w==null?"0":id(w.widget()));if(signal.equals("Signal"))signal=custom.getText();var condition=(Bridge.UiBinding)predicate.getSelectedItem();var entity=(Bridge.UiBinding)scope.getSelectedItem();
+        if(signal.startsWith("ButtonClick:")&&(w==null||w.document()!=from.document())){status.setText("Choose a widget from the source screen");return;}
+        submit("transition",id(from.id()),id(to.id()),signal,Integer.toString(action.getSelectedIndex()+1),condition==null?"":condition.encoded(),(w==null?"0":id(w.widget()))+","+(entity==null?"0":id(entity.placement())));
+    }
+    private final class FlowCanvas extends JComponent {
+        private static final long serialVersionUID=1L;private GameUiModel.Screen dragging;private Point origin;private double dx,dy;private long flowGeneration,flowRevision;
+        FlowCanvas(){setPreferredSize(new Dimension(1800,1000));setFocusable(true);var mouse=new MouseAdapter(){public void mousePressed(MouseEvent e){requestFocusInWindow();if(flow!=null)for(var s:flow.screens())if(new Rectangle((int)s.x(),(int)s.y(),220,80).contains(e.getPoint())){dragging=s;origin=e.getPoint();var current=latest.get();flowGeneration=current.generation();flowRevision=current.snapshot().revision();break;}}public void mouseDragged(MouseEvent e){if(dragging!=null){dx=e.getX()-origin.x;dy=e.getY()-origin.y;repaint();}}public void mouseReleased(MouseEvent e){if(dragging!=null){commands.execute(flowGeneration,flowRevision,44,"screen-set",id(identity.id()),id(dragging.id()),"position",(dragging.x()+dx)+","+(dragging.y()+dy)).whenComplete((reply,error)->SwingUtilities.invokeLater(()->{if(error!=null)problem(error);}));dragging=null;dx=dy=0;repaint();}}public void mouseClicked(MouseEvent e){if(e.getClickCount()==2&&flow!=null)for(var s:flow.screens())if(new Rectangle((int)s.x(),(int)s.y(),220,80).contains(e.getPoint())){editScreen(s);break;}}};addMouseListener(mouse);addMouseMotionListener(mouse);}
+        protected void paintComponent(Graphics graphics){super.paintComponent(graphics);var g=(Graphics2D)graphics.create();g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);g.setColor(Theme.DOCUMENT);g.fillRect(0,0,getWidth(),getHeight());if(flow!=null){for(var t:flow.transitions()){var a=flow.screens().stream().filter(s->s.id()==t.source()).findFirst().orElse(null);var b=flow.screens().stream().filter(s->s.id()==t.target()).findFirst().orElse(null);if(a!=null&&b!=null){g.setColor(Theme.ACCENT);g.drawLine((int)a.x()+220,(int)a.y()+40,(int)b.x(),(int)b.y()+40);g.setColor(Theme.SECONDARY);g.drawString(t.event(),(int)(a.x()+b.x())/2+100,(int)(a.y()+b.y())/2+30);}}for(var s:flow.screens()){int x=(int)(s.x()+(s==dragging?dx:0)),y=(int)(s.y()+(s==dragging?dy:0));g.setColor(Theme.ELEVATED);g.fillRoundRect(x,y,220,80,8,8);g.setColor(s.id()==flow.entry()?Theme.ACCENT:Theme.BORDER);g.drawRoundRect(x,y,220,80,8,8);g.setColor(Theme.TEXT);g.drawString(s.name(),x+12,y+28);g.setColor(Theme.SECONDARY);g.drawString(s.modal()?"Modal / blocks gameplay":"Screen",x+12,y+54);}}g.dispose();}
+    }
+    @Override public void close(){closed=true;drafts.clear();if(canvas!=null)canvas.gameUi("","");root.removeAll();palette.removeAll();inspector.removeAll();}
+}

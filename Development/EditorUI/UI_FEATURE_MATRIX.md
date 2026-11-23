@@ -28,9 +28,9 @@ Sources: `Temp/!Tasks/UI_Roadmap.md` §§7,10–12, `Temp/!Tasks/U_Phase.md`. Cu
 | components.gameplay | Example Health/Movement registered in host; damage/projectile/weapon/waves/timer/inventory/AI fields are UI targets | limited backend-only / planned | U6/F5 |
 | components.physics | Rigidbody/collider 2D/3D, masks/materials, constraints and navigation tools require real authoring contracts | planned | U6/F5/F13 |
 | components.behavior | Existing GraphBehavior assignment; script, complete system editing, UI binding and custom component UI planned | limited backend-only / planned | U6/F3/F4/F6 |
-| ui.canvas | Canvas/widget hierarchy, layout, anchors, bindings and event fields | planned | U6/F6 |
-| ui.widgets | Panel/Text/Image/Button/Slider/Progress/Checkbox/Input/Dropdown/Scroll and layout containers | planned | U6/F6 |
-| ui.flow | Screen transitions, conditions, overlays/back/focus policy | planned | U6/F6 |
+| ui.canvas | Native Canvas/hierarchy/gestures, profiles/anchors, typed bindings/assets, Workspace history | implemented; automated qualified, manual acceptance pending | F-III.1/F6 |
+| ui.widgets | Native controls, imported DirectWrite fonts, UI input, reusable HealthBar; Java presentation only | implemented; automated qualified, manual acceptance pending | F-III.1/F6 |
+| ui.flow | Versioned native Flow, screens/overlays/back, runtime signals/predicates, one C++ clock | implemented; automated qualified, manual acceptance pending | F-III.1/F6 |
 | animation.tools | Clip/controller, timeline, tracks/keyframes/markers/states/transitions | planned | U6/F7 |
 | art.tools | Sprite/atlas/tilemap editor tools, packing, palette/brushes; metadata helpers are not full tools | planned / limited helpers | U6/F7 |
 | materials.tools | 2D texture/color/blend/effects and 3D metallic/roughness/normal slots | planned | U6/F7/F13 |

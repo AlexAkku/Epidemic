@@ -1,6 +1,11 @@
 add_library(EpidemicEditorUi STATIC src/editor_workspace.cpp src/scene_view.cpp src/scene_drag.cpp src/editor_inspector.cpp)
 target_include_directories(EpidemicEditorUi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(EpidemicEditorUi PUBLIC EpidemicEditorCore)
+if(WIN32)
+    target_sources(EpidemicEditorUi PRIVATE src/game_ui_presenter.cpp)
+    target_link_libraries(EpidemicEditorUi PRIVATE EpidemicRuntimePresentation)
+endif()
+
 epidemic_configure_target(EpidemicEditorUi)
 if(BUILD_TESTING)
     add_executable(EpidemicEditorSceneViewTests tests/scene_view_tests.cpp tests/scene_drag_tests.cpp)

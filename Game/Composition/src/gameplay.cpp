@@ -33,7 +33,8 @@ bool Mask(const std::int64_t &v) {
 using R = foundation::Result<void>;
 using V = foundation::Result<std::int64_t>;
 constexpr Operation catalogue[] =
-    {{"gameplay.health.get.v1", "Get Health", "Gameplay/Health", "unused:i64", "health:i64", false},
+    {{"gameplay.ui.signal.v1", "Send UI Signal", "Gameplay/UI", "signal:id-bits", "accepted:i64", true},
+     {"gameplay.health.get.v1", "Get Health", "Gameplay/Health", "unused:i64", "health:i64", false},
      {"gameplay.health.damage.v1", "Apply Damage", "Gameplay/Health", "amount:i64", "applied:i64",
       true},
      {"gameplay.health.heal.v1", "Heal", "Gameplay/Health", "amount:i64", "applied:i64", true},
@@ -264,6 +265,7 @@ V Gameplay::Execute(std::string_view op, Entity e, std::int64_t a) {
         return V::Failure(Error("gameplay.stale_entity"));
     if (found->mutates && ++mutations_ > 256)
         return V::Failure(Error("gameplay.tick_budget"));
+    if(op=="gameplay.ui.signal.v1"){Emit("UiSignal",e,{},a);return V::Success(1);}
     if (op == "gameplay.health.damage.v1" || op == "gameplay.health.heal.v1")
         return Damage(e, a, op == "gameplay.health.heal.v1");
     if (op == "gameplay.health.get.v1") {
@@ -678,6 +680,28 @@ foundation::Result<Entity> Gameplay::Spawn(Entity source, runtime::AssetId prefa
     return services_.spawn(prefab, world.Value());
 }
 
+foundation::Result<Entity> Gameplay::Purchase(Entity self,runtime::AssetId prefab,std::int64_t price) {
+    using Result=foundation::Result<Entity>;
+    if(!Alive(self)||dead_.contains(self)||!prefab.IsValid()||price<0||price>10000)return Result::Failure(Error("gameplay.purchase_invalid"));
+    const auto previous=purchases_.find(self);
+    if(previous!=purchases_.end()&&tick_-previous->second<30)return Result::Failure(Error("gameplay.purchase_cooldown"));
+    auto currency=Read<std::int64_t>(self,{"gameplay.state","currency"},-1);
+    if(currency<price)return Result::Failure(Error("gameplay.insufficient_or_excess_funds"));
+    if(!services_.spawn||++mutations_>256)return Result::Failure(Error("gameplay.spawn_unavailable_or_budget"));
+    auto world=GetEntityWorldTransform(services_.scene,services_.entities,self);
+    if(!world)return Result::Failure(world.GetError());
+    world.Value().position.x+=2;
+    for(const auto handle:Entities()) {
+        if(handle==self)continue;
+        const auto other=GetEntityWorldTransform(services_.scene,services_.entities,handle);
+        if(other&&std::abs(other.Value().position.x-world.Value().position.x)<.8f&&std::abs(other.Value().position.y-world.Value().position.y)<.8f)return Result::Failure(Error("gameplay.purchase_space_occupied"));
+    }
+    auto spawned=services_.spawn(prefab,world.Value());if(!spawned)return spawned;
+    const auto written=Write(self,{"gameplay.state","currency"},currency-price);
+    if(!written){if(services_.destroy)(void)services_.destroy(spawned.Value());return Result::Failure(written.GetError());}
+    purchases_[self]=tick_;return spawned;
+}
+
 R Gameplay::Fire(Entity self) {
     if (!Alive(self) || dead_.contains(self))
         return R::Failure(Error("gameplay.dead_entity"));
@@ -724,6 +748,7 @@ void Gameplay::Cancel() {
     wave_done_.clear();
     timers_.clear();
     cooldowns_.clear();
+    purchases_.clear();
     contacts_.clear();
     pending_destroy_.clear();
     dead_.clear();

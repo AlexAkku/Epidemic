@@ -1,5 +1,6 @@
 #include "renderer.h"
 #include "native_scene_preview.h"
+#include "Epidemic/Game/Editor/game_ui_presenter.h"
 #include "Epidemic/Game/Editor/scene_drag.h"
 #include <cmath>
 #include <chrono>
@@ -65,6 +66,7 @@ struct View {
     HWND hwnd = nullptr;
     std::unique_ptr<Renderer> renderer;
     std::unique_ptr<epidemic::editor_host::ScenePreview> scene;
+    std::unique_ptr<epidemic::game::editor::GameUiPresenter> game_ui;
     epidemic::game::editor::SceneView camera;
     epidemic::runtime::SceneNodeId selected{};
     bool editing_scene = false;
@@ -133,7 +135,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_epidemic_u1_NativeViewport_frame(
             if (view.thread != GetCurrentThreadId())
                 throw std::runtime_error("Viewport thread mismatch");
             if (view.hwnd != hwnd) {
-                view.scene.reset();
+                view.scene.reset();view.game_ui.reset();
                 view.renderer.reset();
                 view.hwnd = hwnd;
             }
@@ -211,6 +213,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_epidemic_u1_NativeViewport_frame(
                 view.renderer->Text(view.editing_scene ? (view.camera.Items().empty() ? L"Empty Scene" : L"")
                                                        : view.scene ? L"" : L"U1 / existing D3D11 + D2D Renderer",
                                     20, 20, 16, 0xf0f0f4, size.x - 40);
+                if(view.game_ui)view.game_ui->Draw(*view.renderer,size.x,size.y);
                 view.renderer->PopTransform();
                 view.renderer->End();view.Presented();
             }
@@ -510,4 +513,47 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_epidemic_u1_NativeViewport_frameS
         const auto p=[&](double q){return times.empty()?-1.0:times[static_cast<std::size_t>(static_cast<double>(times.size()-1)*q)];};RECT rect{};GetClientRect(view.hwnd,&rect);
         const double data[]={p(.5)>0?1000/p(.5):-1,p(.5),p(.95),static_cast<double>(view.presented),static_cast<double>(rect.right),static_cast<double>(rect.bottom)};auto out=env->NewDoubleArray(6);if(out)env->SetDoubleArrayRegion(out,0,6,data);return out;
     }catch(...){return env->NewDoubleArray(0);}
+}
+
+namespace {
+std::string UiJavaText(JNIEnv *env,jstring text){
+    if(!text)return {};const auto length=env->GetStringLength(text);if(length>1024*1024)throw std::runtime_error("ui.string_limit");
+    const auto chars=env->GetStringChars(text,nullptr);if(!chars)throw std::runtime_error("ui.string_access");
+    struct Lease{JNIEnv *env;jstring text;const jchar *chars;~Lease(){env->ReleaseStringChars(text,chars);}} lease{env,text,chars};
+    const int bytes=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,reinterpret_cast<const wchar_t*>(chars),length,nullptr,0,nullptr,nullptr);
+    if(!bytes&&length)throw std::runtime_error("ui.string_encoding");std::string out(static_cast<std::size_t>(bytes),'\0');if(bytes)WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,reinterpret_cast<const wchar_t*>(chars),length,out.data(),bytes,nullptr,nullptr);return out;
+}
+}
+extern "C" JNIEXPORT jstring JNICALL Java_epidemic_u1_NativeViewport_uiFrame(JNIEnv *env,jclass,jlong id,jstring root,jstring encoded) noexcept {
+    try{CheckThread();auto found=Views().find(id);if(found==Views().end())throw std::runtime_error("Stale UI surface");
+        const auto decoded=epidemic::game::composition::ui::DecodeFrame(UiJavaText(env,encoded));if(!decoded)throw std::runtime_error(decoded.GetError().code);
+        const auto root_text=UiJavaText(env,root);auto path=std::filesystem::path{std::u8string{reinterpret_cast<const char8_t*>(root_text.data()),root_text.size()}};
+        if(found->second.scene&&!path.empty()&&std::filesystem::absolute(path).lexically_normal()!=found->second.scene->Root())throw std::runtime_error("ui.foreign_project_root");
+        if(!found->second.game_ui)found->second.game_ui=std::make_unique<epidemic::game::editor::GameUiPresenter>();
+        found->second.game_ui->Set(std::move(path),decoded.Value());return Reply(env,"PASS UI frame");
+    }catch(const std::exception &error){return Failure(env,error.what());}catch(...){return Failure(env,"UI frame exception");}
+}
+extern "C" JNIEXPORT jdoubleArray JNICALL Java_epidemic_u1_NativeViewport_uiPoint(JNIEnv *env,jclass,jlong id,jdoubleArray position) noexcept {
+    try{CheckThread();if(!position||env->GetArrayLength(position)!=2)return nullptr;double coordinates[2]{};env->GetDoubleArrayRegion(position,0,2,coordinates);const auto [x,y]=coordinates;const auto found=Views().find(id);if(found==Views().end()||!found->second.game_ui||!std::isfinite(x)||!std::isfinite(y))return nullptr;
+        RECT area{};if(!GetClientRect(found->second.hwnd,&area))return nullptr;
+        const auto point=found->second.game_ui->Point(x*area.right,y*area.bottom,area.right,area.bottom);
+        auto result=env->NewDoubleArray(2);if(result)env->SetDoubleArrayRegion(result,0,2,point.data());return result;
+    }catch(...){return nullptr;}
+}
+extern "C" JNIEXPORT jlong JNICALL Java_epidemic_u1_NativeViewport_uiPick(JNIEnv *env,jclass,jlong id,jdoubleArray position,jboolean decorative) noexcept {
+    try{CheckThread();if(!position||env->GetArrayLength(position)!=2)return 0;double coordinates[2]{};env->GetDoubleArrayRegion(position,0,2,coordinates);const auto [x,y]=coordinates;const auto found=Views().find(id);if(found==Views().end()||!found->second.game_ui||!std::isfinite(x)||!std::isfinite(y))return 0;RECT area{};if(!GetClientRect(found->second.hwnd,&area))return 0;
+        return static_cast<jlong>(found->second.game_ui->Pick(x*area.right,y*area.bottom,area.right,area.bottom,decorative==JNI_TRUE));
+    }catch(...){return 0;}
+}
+extern "C" JNIEXPORT jstring JNICALL Java_epidemic_u1_NativeViewport_uiSelection(JNIEnv *env,jclass,jlong id,jlongArray ids,jdoubleArray values) noexcept {
+    try{CheckThread();const auto found=Views().find(id);if(found==Views().end()||!found->second.game_ui)return Reply(env,"PASS UI absent");
+        const auto count=env->GetArrayLength(ids);if(count>512||env->GetArrayLength(values)!=8)throw std::runtime_error("ui.selection_bounds");
+        std::vector<jlong> raw(static_cast<std::size_t>(count));env->GetLongArrayRegion(ids,0,count,raw.data());std::vector<std::uint64_t> selected;for(auto n:raw)selected.push_back(static_cast<std::uint64_t>(n));
+        std::array<double,8> input{};env->GetDoubleArrayRegion(values,0,8,input.data());for(auto n:input)if(!std::isfinite(n)||std::abs(n)>1000000)throw std::runtime_error("ui.draft_bounds");
+        found->second.game_ui->Selection(std::move(selected),{input[0],input[1],input[2],input[3],input[4]});found->second.game_ui->View(input[5],input[6],input[7]);return Reply(env,"PASS UI selection");
+    }catch(const std::exception &e){return Failure(env,e.what());}catch(...){return Failure(env,"UI selection exception");}
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL Java_epidemic_u1_NativeViewport_uiMetrics(JNIEnv *env,jclass,jlong id) noexcept {
+    try{CheckThread();jlong data[3]{};const auto found=Views().find(id);if(found!=Views().end()&&found->second.game_ui){const auto status=found->second.game_ui->FontStatus();data[0]=static_cast<jlong>(status[0]);data[1]=static_cast<jlong>(status[1]);data[2]=static_cast<jlong>(found->second.game_ui->ResourceCount());}auto result=env->NewLongArray(3);if(result)env->SetLongArrayRegion(result,0,3,data);return result;}catch(...){return nullptr;}
 }

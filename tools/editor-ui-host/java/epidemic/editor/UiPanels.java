@@ -21,6 +21,13 @@ public final class UiPanels {
     private java.util.function.BooleanSupplier runtimeBuild=()->false;
     public void runtimeBuild(java.util.function.BooleanSupplier source){runtimeBuild=source;}
     public void runtimeCommands(RuntimeCommand command){runtimeCommand=command;}
+    private java.util.function.Function<String[],java.util.concurrent.CompletableFuture<Bridge.Reply>> uiCommands=args->java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("Game UI unavailable"));
+    private java.util.function.Function<String,JComponent> uiToolProvider=id->null;
+    private final java.util.List<java.util.function.Consumer<Bridge.GameUi>> uiReaders=new ArrayList<>();
+    private final Map<String,JPanel> uiToolHosts=new HashMap<>();
+    public void gameUiCommands(java.util.function.Function<String[],java.util.concurrent.CompletableFuture<Bridge.Reply>> commands,java.util.function.Function<String,JComponent> tools){uiCommands=commands;uiToolProvider=tools;}
+    public void gameUi(Bridge.GameUi data){graphTools.forEach(tool->tool.gameUi(data));uiReaders.forEach(reader->reader.accept(data));for(var entry:uiToolHosts.entrySet()){JComponent body=uiToolProvider.apply(entry.getKey());JPanel host=entry.getValue();if(body!=null&&(host.getComponentCount()!=1||host.getComponent(0)!=body)){host.removeAll();host.add(body);host.revalidate();host.repaint();}}}
+
     private final Deque<Bridge.RuntimeSession> runtimeHistory=new ArrayDeque<>();
     public void runtime(Bridge.RuntimeSession frame){if(runtime.session()!=0&&!runtime.trace().isEmpty()&&(runtime.session()!=frame.session()||runtime.connection()!=frame.connection()||runtime.generation()!=frame.generation())){runtimeHistory.addLast(runtime.eventsOnly());if(runtimeHistory.size()>4)runtimeHistory.removeFirst();}runtime=frame;runtimeReaders.forEach(reader->reader.accept(frame));}
 
@@ -174,10 +181,12 @@ public final class UiPanels {
     private void structure(Consumer<Bridge.Snapshot> reader) { structureReaders.add(reader); reader.accept(snapshot); }
     private JComponent create(String id) {
         String base = id.contains(":") ? id.substring(0, id.indexOf(':')) : id;
+        if(base.equals("ui.palette")||base.equals("ui.inspector")){var host=new JPanel(new BorderLayout());host.setMinimumSize(new Dimension(0,0));host.setPreferredSize(new Dimension(240,360));host.add(new JLabel("Open a UI Document or UI Flow"));uiToolHosts.put(base,host);return host;}
+
         if(Set.of("game.runtime.inspector","game.session").contains(base)){var inspector=new RuntimeInspector();runtimeReaders.add(inspector::refresh);inspector.refresh(runtime);return inspector;}
         if(base.equals("game.controls")){var controls=new RuntimeGameView((c,g,s,a,args)->runtimeCommand.execute(c,g,s,a,args),false);observe(value->controls.refresh(value,runtime));runtimeReaders.add(frame->controls.refresh(snapshot,frame));return controls;}
         if(base.equals("game.view")){
-            var game=new RuntimeGameView((c,g,s,a,args)->runtimeCommand.execute(c,g,s,a,args));nativeViews.put(id,game.viewport());observe(value->game.refresh(value,runtime));runtimeReaders.add(frame->game.refresh(snapshot,frame));return game;
+            var game=new RuntimeGameView((c,g,s,a,args)->runtimeCommand.execute(c,g,s,a,args));game.gameUiCommands(args->uiCommands.apply(args));uiReaders.add(data->game.gameUi(data,snapshot));nativeViews.put(id,game.viewport());observe(value->game.refresh(value,runtime));runtimeReaders.add(frame->game.refresh(snapshot,frame));return game;
         }
         if (Set.of("graph.palette","graph.inspector","graph.references","graph.variables").contains(base)) {
             var panel=new GraphTools(base,graphAvailable,()->generation,graphCommand);panel.sourceNavigator(sourceNavigator);graphTools.add(panel);observe(panel::refresh);return panel;
@@ -612,7 +621,7 @@ if(internal.isSelected())root.add(new DefaultMutableTreeNode(".epidemic [service
         return parent;
     }
     private record AssetRow(Bridge.Asset asset){@Override public String toString(){return asset.path().substring(asset.path().lastIndexOf('/')+1)+(asset.trashed()?" · Trash":!asset.present()?" · Missing":"");}}
-    private record DocRow(Bridge.Document document) { @Override public String toString() { String type=switch(document.kind()){case 0->"Scene";case 1->"Prefab";case 2->"Graph";default->"Document";};return document.name().equals(type)?type:document.name()+" · "+type; } }
+    private record DocRow(Bridge.Document document) { @Override public String toString() { String type=switch(document.kind()){case 0->"Scene";case 1->"Prefab";case 2->"Graph";case 3->"UI Document";case 4->"UI Flow";default->"Document";};return document.name().equals(type)?type:document.name()+" · "+type; } }
     private String nodeLabel(Bridge.Node row){
         if(row.kind()==3&&snapshot!=null)for(var graph:snapshot.graphs())if(graph.document()==row.document())
             for(var node:graph.nodes())if(node.id()==row.id()){
@@ -903,6 +912,12 @@ if(internal.isSelected())root.add(new DefaultMutableTreeNode(".epidemic [service
             return new DataFlavor(DataFlavor.javaJVMLocalObjectMimeType+";class="+type.getName(),label,type.getClassLoader());
         }catch(ClassNotFoundException error){throw new ExceptionInInitializerError(error);}
     }
+    public static Bridge.Asset uiResource(Transferable transfer,Bridge.Reply reply)throws Exception{
+        if(reply==null||reply.snapshot()==null||!transfer.isDataFlavorSupported(RESOURCE_FLAVOR))return null;
+        var resource=(ResourceDrag)transfer.getTransferData(RESOURCE_FLAVOR);var snapshot=reply.snapshot();
+        if(resource.prefab()||resource.generation()!=reply.generation()||resource.project()!=snapshot.project()||resource.revision()!=snapshot.revision())throw new IllegalStateException("ui.stale_resource_drop");
+        return snapshot.assets().stream().filter(a->a.id()==resource.id()&&!a.trashed()).findFirst().orElse(null);
+    }
     private boolean canPlaceResource(){return interactive&&snapshot!=null&&!snapshot.playing()&&sceneResourcesAvailable.getAsBoolean();}
     static boolean texture(Bridge.Asset asset){
         String path=asset.path().toLowerCase(Locale.ROOT);
@@ -1145,7 +1160,7 @@ if(internal.isSelected())root.add(new DefaultMutableTreeNode(".epidemic [service
         boolean directory=items.isEmpty()||items.size()==1&&items.getFirst().kind().equals("folder");
         if(directory){
             if(folder.isEmpty()||folder.equals("Documents")||folder.startsWith("Documents/")){
-                var create=new JMenu("New Document");create.setEnabled(documentCommandsEnabled);for(int kind=0;kind<3;kind++){final int type=kind;var item=new JMenuItem(new String[]{"Scene","Prefab","Graph"}[kind]);item.addActionListener(e->explorerEdit("new:"+type,List.of(),folder));create.add(item);}menu.add(create);
+                var create=new JMenu("New Document");create.setEnabled(documentCommandsEnabled);for(int kind=0;kind<5;kind++){final int type=kind;var item=new JMenuItem(new String[]{"Scene","Prefab","Graph","UI Document","UI Flow"}[kind]);item.addActionListener(e->explorerEdit("new:"+type,List.of(),folder));create.add(item);}menu.add(create);
             }
             if(folder.isEmpty()||folder.equals("Scripts")||folder.startsWith("Scripts/"))menuItem(menu,"New C# Class…",()->explorerEdit("new-source",List.of(),folder));
             menuItem(menu,"New Folder…",()->explorerEdit("new-folder",List.of(),folder));
@@ -1198,7 +1213,7 @@ if(internal.isSelected())root.add(new DefaultMutableTreeNode(".epidemic [service
                 if(!explorerWritable())return null;var items=selected.get().stream().filter(UiPanels::explorerEditable).toList();if(items.isEmpty())return null;
                 var data=new ExplorerTransfer(generation,snapshot.project(),items);ResourceDrag resource=null;
                 if(items.size()==1){var item=items.getFirst();if(item.kind().equals("document")&&snapshot.documents().stream().anyMatch(d->d.id()==item.id()&&d.kind()==1))resource=new ResourceDrag(generation,snapshot.project(),snapshot.revision(),item.id(),true);
-                    else if(item.kind().equals("asset")&&snapshot.assets().stream().anyMatch(a->a.id()==item.id()&&texture(a)))resource=new ResourceDrag(generation,snapshot.project(),snapshot.revision(),item.id(),false);}
+                    else if(item.kind().equals("asset")&&snapshot.assets().stream().anyMatch(a->a.id()==item.id()&&(texture(a)||a.path().toLowerCase(Locale.ROOT).endsWith(".ttf")||a.path().toLowerCase(Locale.ROOT).endsWith(".otf"))))resource=new ResourceDrag(generation,snapshot.project(),snapshot.revision(),item.id(),false);}
                 final ResourceDrag placed=resource;
                 return new Transferable(){public DataFlavor[] getTransferDataFlavors(){return placed==null?new DataFlavor[]{EXPLORER_FLAVOR}:new DataFlavor[]{EXPLORER_FLAVOR,RESOURCE_FLAVOR};}public boolean isDataFlavorSupported(DataFlavor f){return f.equals(EXPLORER_FLAVOR)||placed!=null&&f.equals(RESOURCE_FLAVOR);}public Object getTransferData(DataFlavor f)throws UnsupportedFlavorException{if(f.equals(EXPLORER_FLAVOR))return data;if(placed!=null&&f.equals(RESOURCE_FLAVOR))return placed;throw new UnsupportedFlavorException(f);}};
             }

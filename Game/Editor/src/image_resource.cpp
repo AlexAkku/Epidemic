@@ -555,4 +555,9 @@ std::string CookedMediaMetadata(const std::filesystem::path &root, std::string_v
         return "Cooked metadata unavailable";
     }
 }
+foundation::Result<std::vector<std::byte>> ReadCookedFont(const std::filesystem::path &root,std::string_view key){
+    using Result=foundation::Result<std::vector<std::byte>>;
+    try{const auto bytes=Take(platform::ReadFilePackage(foundation::Path{Cooked(root,key)},runtime::kMaxDocumentBytes));const auto doc=Take(runtime::DecodeDocument(bytes));Require(doc.GetTypeId()==foundation::StringId::FromString("epidemic.editor.cooked_media")&&doc.GetSchemaVersion()==kVersion,"ui.font_version");auto services=Take(runtime::CreateSerializationServices());auto reader=Take(services.archives->CreateReader(doc));Require(Take(reader->ReadString("key"))==key,"ui.font_key");auto source=Take(reader->ReadBytes("source"));Require(source.size()<=16'777'216,"ui.font_budget");auto valid=media::ValidateSfntFont(source);Require(static_cast<bool>(valid),valid.error);return Result::Success(std::move(source));}
+    catch(const Failure &failure){return Result::Failure(failure.error);}catch(const std::exception &){return Result::Failure(foundation::Error::Create("ui.font_load","Cooked font unavailable"));}
+}
 } // namespace epidemic::game::editor

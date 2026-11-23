@@ -142,6 +142,11 @@ class PlaySession final {
     [[nodiscard]] double TimeScale() const noexcept {return time_scale_;}
     void SetBreakpoint(runtime::AssetId graph,runtime::graph::ElementId node,bool enabled);
     [[nodiscard]] PlayRuntimeSnapshot RuntimeSnapshot() const;
+    [[nodiscard]] foundation::Result<composition::ui::Frame> UiFrame();
+    [[nodiscard]] foundation::Result<composition::ui::Action> UiInput(const composition::ui::Input &);
+    [[nodiscard]] foundation::Result<void> SetUiFlow(std::uint64_t flow);
+    [[nodiscard]] bool UiModal() const {return ui_session_.Modal(ui_flows_);}
+
     [[nodiscard]] PlayPhase Phase() const noexcept { return phase_; }
     static constexpr std::uint64_t kFixedTicksPerSecond=60;
 
@@ -152,6 +157,18 @@ class PlaySession final {
     Start(std::shared_ptr<const ProjectSnapshot> snapshot, const ProjectSchema &schema,
           PlayOptions options);
     std::unique_ptr<Impl> impl_;
+    composition::ui::Documents ui_documents_;
+    composition::ui::Flows ui_flows_;
+    composition::ui::Session ui_session_;
+    PlayRuntimeSnapshot ui_publication_;
+    std::map<std::uint64_t,std::uint64_t> ui_scopes_;
+    bool ui_paused_=false;
+    std::uint64_t ui_publication_revision_=0;
+    std::vector<composition::ui::Effect> ui_effects_;
+    std::vector<std::pair<std::string,std::uint64_t>> ui_events_;
+    void PublishUi();
+    [[nodiscard]] foundation::Result<void> ApplyUiEffect(const composition::ui::Effect &);
+    [[nodiscard]] composition::ui::Value ReadUi(const composition::ui::Binding &) const;
     bool ticking_ = false;
     PlayPhase phase_=PlayPhase::Starting;
     PlayRuntimeSnapshot stopped_snapshot_;
