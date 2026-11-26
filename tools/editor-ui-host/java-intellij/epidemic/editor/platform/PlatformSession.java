@@ -151,7 +151,7 @@ public final class PlatformSession implements Disposable {
                 VirtualFile file=event.getNewFile();String id=file==null?null:file.getUserData(PanelEditorProvider.PANEL);
                 if(file!=null&&file.getUserData(ScriptWorkspace.OWNER)!=null){selectedPanel="code.space";context("Code");}
                 if(id!=null&&!Objects.equals(file,event.getOldFile())){
-                    selectedPanel=id;context(Catalog.context(id));selectDocument(file);
+                    selectedPanel=id;context(Catalog.context(id));selectDocument(file);refreshUiTools();if(event.getNewEditor() instanceof PanelEditorProvider.Editor editor){var ui=uiViews.get(editor.view);if(ui!=null)ui.activate();}
                 }
             }
         });
@@ -290,11 +290,13 @@ public final class PlatformSession implements Disposable {
         CompletableFuture<Bridge.Reply> result=new CompletableFuture<>();Bridge participant=bridge;
         activeSave=result;
         long projectId=snapshot==null?0:snapshot.project();
-        List<CompletableFuture<Void>> flushes=new ArrayList<>();if(tools!=null)flushes.add(tools.flushDrafts());
-        for(var view:views)flushes.add(view.reader().flushDrafts());
-        for(var graph:graphViews.values())flushes.add(graph.flushLiterals());
-        for(var ui:uiViews.values())flushes.add(ui.commitDrafts());
-        CompletableFuture.allOf(flushes.toArray(CompletableFuture[]::new)).whenComplete((v,error)->edt(()->{
+        List<java.util.function.Supplier<CompletableFuture<Void>>> flushes=new ArrayList<>();if(tools!=null)flushes.add(tools::flushDrafts);
+        for(var view:views)flushes.add(view.reader()::flushDrafts);
+        for(var graph:graphViews.values())flushes.add(graph::flushLiterals);
+        for(var ui:uiViews.values())flushes.add(ui::commitDrafts);
+        CompletableFuture<Void> flush=CompletableFuture.completedFuture(null);
+        for(var task:flushes)flush=flush.thenComposeAsync(ignored->task.get(),this::edt);
+        flush.whenComplete((v,error)->edt(()->{
             if(error!=null)result.completeExceptionally(error);else saveReady(participant,projectId,result);
         }));return result;
     }
@@ -479,7 +481,7 @@ public final class PlatformSession implements Disposable {
             primary=group("Epidemic Inspector",ToolWindowAnchor.RIGHT,false);
             secondary=group("Epidemic Context",ToolWindowAnchor.RIGHT,true);
             bottom=group("Epidemic Output",ToolWindowAnchor.BOTTOM,false);
-            add("project.explorer",navigation);add("scene.hierarchy",navigation);navigation.getContentManager().setSelectedContent(contents.get("project.explorer"));
+            add("project.explorer",navigation);add("scene.hierarchy",navigation);navigation.getContentManager().setSelectedContent(contents.get("project.explorer"));var uiHierarchy=group("UI Hierarchy",ToolWindowAnchor.LEFT,false);add("ui.hierarchy",uiHierarchy);uiHierarchy.hide(null);
             installActions();
         }
         boolean initialDocuments=documents.isEmpty();
@@ -580,13 +582,17 @@ public final class PlatformSession implements Disposable {
         refreshDocument(view);refreshDocumentCommands();return view;
     }
     private JComponent uiTool(String id){
-        for(var view:uiViews.entrySet())if(snapshot!=null&&view.getValue().identity().id()==snapshot.selection().document())return id.equals("ui.palette")?view.getValue().palette():view.getValue().inspector();
-        return null;
+        var manager=FileEditorManager.getInstance(project);var selected=manager.getSelectedEditor();
+        epidemic.editor.GameUiDesigner active=selected instanceof PanelEditorProvider.Editor editor?uiViews.get(editor.view):null;
+        if(active==null){var file=documents.get(selectedPanel);if(file!=null){var editor=manager.getSelectedEditor(file);if(editor instanceof PanelEditorProvider.Editor panel)active=uiViews.get(panel.view);}}
+        if(active==null)return null;
+        return id.equals("ui.palette")?active.palette():id.equals("ui.hierarchy")?active.hierarchy():active.inspector();
     }
+    private void refreshUiTools(){if(bridge==null||bridge.latest()==null)return;if(tools!=null)tools.gameUi(bridge.latest().ui());for(var view:views)view.reader().gameUi(bridge.latest().ui());}
     private void installUi(DocumentView view,Bridge.DocumentKey identity){
         var old=uiViews.remove(view);if(old!=null)old.close();
         var ui=new epidemic.editor.GameUiDesigner(identity,()->bridge==null?null:bridge.latest(),this::graphCommand);uiViews.put(view,ui);ui.draftChanged(()->{FileEditorManager.getInstance(project).updateFilePresentation(view.file());refreshDocumentCommands();});
-        var root=(JPanel)view.component();var center=((BorderLayout)root.getLayout()).getLayoutComponent(BorderLayout.CENTER);if(center!=null)root.remove(center);root.add(ui.component(),BorderLayout.CENTER);root.revalidate();root.repaint();ui.refresh(bridge.latest());
+        var root=(JPanel)view.component();var center=((BorderLayout)root.getLayout()).getLayoutComponent(BorderLayout.CENTER);if(center!=null)root.remove(center);root.add(ui.component(),BorderLayout.CENTER);root.revalidate();root.repaint();ui.refresh(bridge.latest());refreshUiTools();
     }
     private void installGraph(DocumentView view, Bridge.DocumentKey identity) {
         var old = graphViews.remove(view);
@@ -1345,7 +1351,7 @@ public final class PlatformSession implements Disposable {
                 bridge.call(7).whenComplete((undone,undoError)->edt(()->{
                     if(undoError!=null){failure(undoError);return;}
                     require(snapshot.componentTypes().stream().noneMatch(type->type.name().equals("user.SdkSmoke")),"Registry Undo retained a removed user type");
-                    savePanels().whenComplete((v,e)->edt(()->{if(e!=null){failure(e);return;}record("PASS Platform U2-U7 shell smoke: actual ToolWindowManager/FileEditorProvider/ActionManager, shared native project, 46 panels captured; 77 form diagnostic prints; navigation left authoring clean");smokeDocuments(0);}));
+                    savePanels().whenComplete((v,e)->edt(()->{if(e!=null){failure(e);return;}record("PASS Platform U2-U7 shell smoke: actual ToolWindowManager/FileEditorProvider/ActionManager, shared native project, "+catalog.panels().size()+" panels captured; 77 form diagnostic prints; navigation left authoring clean");smokeDocuments(0);}));
                 }));
             }));}catch(Exception error){failure(error);}return;
         }
@@ -1692,9 +1698,11 @@ public final class PlatformSession implements Disposable {
     private void captureAssetColor(NativeViewport canvas,String filename,int rgb){
         Path target=output.resolve(filename);canvas.captureTo(target.toString());
         try{BufferedImage image=ImageIO.read(target.toFile());int count=0,left=image.getWidth(),right=0,top=image.getHeight(),bottom=0;
-            for(int y=0;y<image.getHeight();y++)for(int x=0;x<image.getWidth();x++)if((image.getRGB(x,y)&0xffffff)==rgb){++count;left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}
+            // Exact-color interior proves publication; antialiased edge coverage defines geometry.
+            // Measuring only full-coverage texels can trim X/Y differently by one pixel.
+            for(int y=0;y<image.getHeight();y++)for(int x=0;x<image.getWidth();x++){int pixel=image.getRGB(x,y)&0xffffff;if(pixel==rgb)++count;int r=(pixel>>16)&255,g=(pixel>>8)&255,b=pixel&255;boolean covered=rgb==0xff0000?r>g+50&&r>b+50:b>r+50&&b>g+50;if(covered){left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}}
             require(count>0,"Native Renderer capture has no published sprite color: "+filename);
-            require(Math.abs((right-left+1)-2*(bottom-top+1))<=2,"Native sprite aspect/clip mismatch: "+filename);
+            require(Math.abs((right-left+1)-2*(bottom-top+1))<=2,"Native sprite aspect/clip mismatch: "+filename+" bounds="+(right-left+1)+"x"+(bottom-top+1));
             record("PASS F1 native GPU pixels "+filename+" matching="+count+" bounds="+(right-left+1)+"x"+(bottom-top+1));
         }catch(IOException error){throw new UncheckedIOException(error);}
     }
@@ -1801,6 +1809,20 @@ public final class PlatformSession implements Disposable {
             });
         }catch(Exception error){return CompletableFuture.failedFuture(error);}
     }
+    private boolean explorerContains(String name){var tree=(JTree)named(tools.view("project.explorer"),"project.explorer.tree");if(tree==null)return false;var root=(javax.swing.tree.DefaultMutableTreeNode)tree.getModel().getRoot();for(var nodes=root.depthFirstEnumeration();nodes.hasMoreElements();)if(nodes.nextElement().toString().equals(name))return true;return false;}
+    private void smokeExternalExplorer(Runnable next){
+        try{
+            Path root=Path.of(snapshot.path()).getParent(),folder=root.resolve("External Windows Folder"),source=root.resolve("Scripts/External Windows.cs"),opaque=folder.resolve("notes.docx"),content=root.resolve("Content/External Empty Folder");
+            Files.createDirectory(folder);Files.createDirectories(content);Files.writeString(source,"// external discovery",StandardOpenOption.CREATE_NEW);Files.writeString(opaque,"unsupported fixture",StandardOpenOption.CREATE_NEW);
+            long revision=snapshot.revision();
+            waitFor(()->explorerContains("External Windows Folder")&&explorerContains("External Empty Folder")&&explorerContains("External Windows.cs")&&explorerContains("notes.docx"),0,()->{
+                require(snapshot.revision()==revision,"Filesystem inventory mutated authoring");scripts.open(opaque,1,false);
+                require(logContains((JTable)named(tools.view("problems"),"problems.output"),"Unsupported file: notes.docx"),"Unsupported file was silently opened");
+                try{Files.delete(source);Files.delete(opaque);Files.delete(folder);Files.delete(content);}catch(IOException error){failure(error);return;}
+                waitFor(()->!explorerContains("notes.docx")&&!explorerContains("External Windows.cs"),0,()->{record("PASS external Explorer folders/C# and unsupported files appear/remove automatically without checkbox or authoring edits");next.run();});
+            });
+        }catch(IOException error){failure(error);}
+    }
     private void smokePickerCancel(JTable problems){
         var console=(JTable)named(tools.view("console"),"console.output");
         require(logContains(console,"editor.asset_imported")&&!logContains(problems,"editor.asset_imported")&&
@@ -1814,7 +1836,7 @@ public final class PlatformSession implements Disposable {
             require(pickerImport==null&&(snapshot.flags()&64)==0&&snapshot.assetState().events().stream().noneMatch(e->
                 e.source().equals("picker-unsent.png")),"Picker resubmitted files after native cancel");
             record("PASS F1 Problems/Console separation and picker cancellation before a later submission");
-            smokeInstanceInspector();
+            smokeExternalExplorer(this::smokeInstanceInspector);
         });
     }
     private void smokeInstanceInspector(){
@@ -1929,6 +1951,7 @@ public final class PlatformSession implements Disposable {
         .thenCompose(reply->{long root=reply.snapshot().nodes().stream().filter(n->n.document()==ids[1]&&n.kind()==2).findFirst().orElseThrow().id();return bridge.call(9,"2",Long.toUnsignedString(ids[1]),Long.toUnsignedString(root));})
         .thenCompose(reply->bridge.call(30,Long.toUnsignedString(reply.snapshot().selectionRevision()),"graph",Long.toUnsignedString(ids[2])))
         .thenCompose(reply->bridge.call(33,"place",Long.toUnsignedString(ids[0]),Long.toUnsignedString(ids[1]),"0","0"))
+        .thenCompose(reply->{CompletableFuture<Bridge.Reply> all=CompletableFuture.completedFuture(reply);for(int i=0;i<4;i++)all=all.thenCompose(r->bridge.call(33,"place",Long.toUnsignedString(ids[0]),Long.toUnsignedString(ids[1]),"0","0"));return all;})
         .thenCompose(reply->bridge.call(41,"scene",Long.toUnsignedString(reply.runtime().session()),Long.toUnsignedString(ids[0])))
         .thenCompose(reply->bridge.call(6)).whenComplete((saved,error)->edt(()->{
             if(error!=null){failure(error);return;}
@@ -1936,13 +1959,13 @@ public final class PlatformSession implements Disposable {
             waitFor(()->graphViews.entrySet().stream().anyMatch(e->e.getKey().file()==documents.get("graph.editor:"+Long.toUnsignedString(ids[2])))&&ready(),0,()->{
                 var graph=graphViews.entrySet().stream().filter(e->e.getKey().file()==documents.get("graph.editor:"+Long.toUnsignedString(ids[2]))).findFirst().orElseThrow().getValue();
                 graph.smokeCanvasReport(6,0).thenCompose(ignored->bridge.call(13)).thenCompose(reply->bridge.call(41,"pause",Long.toUnsignedString(reply.runtime().session())))
-                .thenCompose(paused->bridge.call(41,"step",Long.toUnsignedString(paused.runtime().session())).thenApply(step->{require(step.runtime().tick()==paused.runtime().tick()+1&&step.runtime().entities().stream().flatMap(e->e.fields().stream()).anyMatch(f->f.name().equals("points")&&f.value().equals("93")),"F4 Platform native Health/Step mismatch");return step;}))
+                .thenCompose(paused->bridge.call(41,"step",Long.toUnsignedString(paused.runtime().session())).thenApply(step->{require(step.runtime().tick()==paused.runtime().tick()+1&&step.runtime().entities().stream().flatMap(e->e.fields().stream()).filter(f->f.name().equals("points")&&f.value().equals("93")).count()==5,"F4 Platform native Health/Step mismatch");return step;}))
                 .whenComplete((reply,failed)->edt(()->{
                     if(failed!=null){failure(failed);return;}graph.refresh();
                     later(200,()->graph.smokeRuntimeReport().whenComplete((report,reportError)->edt(()->{
                         if(reportError!=null){failure(reportError);return;}
                         require(report.get("session").getAsString().equals(Long.toUnsignedString(reply.runtime().session()))&&report.get("tick").getAsString().equals(Long.toUnsignedString(reply.runtime().tick()))&&report.get("readonly").getAsBoolean()&&report.get("active").getAsInt()>0,"JCEF runtime highlight/session/tick/readonly mismatch: "+report);
-                        bridge.call(14).whenComplete((stopped,stopError)->edt(()->{if(stopError!=null){failure(stopError);return;}record("PASS F-II.4 actual native Health93/Wait/Step and JCEF active node highlight; matching session/tick; read-only Graph; safe Stop");smokeArena();}));
+                        bridge.call(14).whenComplete((stopped,stopError)->edt(()->{if(stopError!=null){failure(stopError);return;}record("PASS F-II.4 five Input-based scene instances all Health93 on the same native Tick/Wait/Step and JCEF active node highlight; matching session/tick; read-only Graph; safe Stop");smokeArena();}));
                     })));
                 }));
             });
@@ -1968,7 +1991,11 @@ public final class PlatformSession implements Disposable {
             .thenCompose(reply->{return bridge.call(44,"starter",Long.toUnsignedString(reply.ui().sampleFont()));})
             .thenCompose(reply->bridge.call(6)).whenComplete((reply,error)->edt(()->{
                 if(error!=null){failure(error);return;}
-                var doc=reply.snapshot().documents().stream().filter(d->d.name().equals("UI/MainMenu")).findFirst().orElseThrow();openDocument(doc);
+                var doc=reply.snapshot().documents().stream().filter(d->d.name().equals("UI/MainMenu")).findFirst().orElseThrow();smokeNewUiOwner(doc,()->smokeUiLifecycle(doc));
+            }));
+    }
+    private void smokeUiLifecycle(Bridge.Document doc){
+                openDocument(doc);
                 String panel="ui.canvas:"+Long.toUnsignedString(doc.id());
                 waitFor(()->uiViews.values().stream().anyMatch(ui->ui.identity().id()==doc.id()&&ui.viewport()!=null&&ui.viewport().submittedFrames()>5&&ui.viewport().gameUiMetrics()[0]>0&&ui.viewport().gameUiMetrics()[1]==0)&&ready(),0,()->{
                     var first=uiViews.values().stream().filter(ui->ui.identity().id()==doc.id()).findFirst().orElseThrow();
@@ -1987,7 +2014,21 @@ public final class PlatformSession implements Disposable {
                         });
                     }));
                 });
-            }));
+    }
+    private void smokeNewUiOwner(Bridge.Document menu,Runnable next){
+        bridge.call(15,"3","UI/Manually Created").whenComplete((created,error)->edt(()->{
+            if(error!=null){failure(error);return;}var document=created.snapshot().documents().stream().filter(d->d.id()==created.snapshot().selection().document()).findFirst().orElseThrow();openDocument(document);
+            waitFor(()->ready()&&uiViews.values().stream().anyMatch(ui->ui.identity().id()==document.id()&&named(ui.palette(),"ui.palette.add")!=null)&&bridge.latest().ui().document()==document.id(),0,()->{
+                var ui=uiViews.values().stream().filter(view->view.identity().id()==document.id()).findFirst().orElseThrow();
+                bridge.call(9,"0",Long.toUnsignedString(menu.id()),"0").whenComplete((stale,selectError)->edt(()->{
+                    if(selectError!=null){failure(selectError);return;}refreshUiTools();require(uiTool("ui.palette")==ui.palette(),"Palette followed stale global selection instead of active FileEditor");((JButton)named(ui.palette(),"ui.palette.add")).doClick();
+                    waitFor(()->ready()&&bridge.latest().ui().document()==document.id()&&smokeUiModel(bridge.latest().ui().model()).widgets().size()==2,0,()->{
+                        require(uiTool("ui.inspector")==ui.inspector(),"Inspector owner mismatch");open("ui.hierarchy");require(uiTool("ui.hierarchy")==ui.hierarchy(),"Hierarchy owner mismatch");
+                        saveProject().whenComplete((saved,saveError)->edt(()->{if(saveError!=null){failure(saveError);return;}groups.get("UI Hierarchy").hide(null);FileEditorManager.getInstance(project).closeFile(documents.get("ui.canvas:"+Long.toUnsignedString(document.id())));record("PASS manually created UI Palette/Inspector/Hierarchy target active document despite stale native selection; Add and Save");next.run();}));
+                    });
+                }));
+            });
+        }));
     }
     private static epidemic.editor.GameUiModel.Document smokeUiModel(String encoded){try{return epidemic.editor.GameUiModel.document(encoded);}catch(IOException error){throw new UncheckedIOException(error);}}
     private void smokeUiDraftDelete(epidemic.editor.GameUiDesigner ui,Runnable next){
@@ -1995,7 +2036,7 @@ public final class PlatformSession implements Disposable {
         var selected=model.widgets().getLast();
         var field=(JTextField)named(ui.inspector(),"ui.field.width");
         require(field!=null,"UI width editor missing");field.setText("invalid");require(ui.hasDrafts(),"UI draft was not recorded");
-        var tree=(JTree)named(ui.component(),"ui.hierarchy");require(tree!=null,"UI hierarchy missing");tree.requestFocusInWindow();
+        open("ui.hierarchy");var tree=(JTree)named(ui.hierarchy(),"ui.hierarchy");require(tree!=null,"UI hierarchy missing");tree.requestFocusInWindow();
         later(100,()->{
             tree.getActionMap().get("delete").actionPerformed(new java.awt.event.ActionEvent(tree,0,"delete"));
             waitFor(()->ready()&&!ui.hasDrafts()&&bridge.latest().ui().document()==ui.identity().id()&&smokeUiModel(bridge.latest().ui().model()).widgets().size()==model.widgets().size()-1,0,()->{

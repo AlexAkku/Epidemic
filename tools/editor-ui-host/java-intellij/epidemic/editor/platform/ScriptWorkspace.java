@@ -45,10 +45,16 @@ public final class ScriptWorkspace implements AutoCloseable {
     private boolean rebuildRequired=true;
     private Runnable filesChanged=()->{};
     void filesChanged(Runnable action){filesChanged=action;}
-    List<Path> sourceFiles(){Path base=root.get();return base==null?List.of():Collections.list(files.elements()).stream().filter(p->p.toAbsolutePath().normalize().startsWith(base.toAbsolutePath().normalize().resolve("Scripts"))).toList();}
+    private Path inventoryRoot;
+    private List<Path> explorerFiles=List.of();
+    private List<String> explorerFolders=List.of();
+    private volatile boolean inventoryBusy;
+    private final javax.swing.Timer inventoryTimer=new javax.swing.Timer(1000,event->refresh());
+    private record Inventory(List<Path> files,List<String> folders){}
+    List<Path> sourceFiles(){return Objects.equals(root.get(),inventoryRoot)?explorerFiles:List.of();}
     private String status="C# offline highlighting · LSP is not installed";
     private static final Pattern ERROR=Pattern.compile("^(.+?)\\((\\d+),(\\d+)\\):\\s*(?:error|warning)\\s+(.+?)(?: \\[.*)?$");
-    ScriptWorkspace(Project project,Supplier<Path> root,BiFunction<String,Path,CompletableFuture<Bridge.Reply>> register,Consumer<String> problems,Supplier<Bridge.Snapshot> snapshot){this.project=project;this.root=root;this.register=register;this.problems=problems;this.snapshot=snapshot;}
+    ScriptWorkspace(Project project,Supplier<Path> root,BiFunction<String,Path,CompletableFuture<Bridge.Reply>> register,Consumer<String> problems,Supplier<Bridge.Snapshot> snapshot){this.project=project;this.root=root;this.register=register;this.problems=problems;this.snapshot=snapshot;inventoryTimer.start();}
     private void ui(Runnable action){ApplicationManager.getApplication().invokeLater(()->{if(!closed&&!project.isDisposed())action.run();});}
     private void status(String value){status=value;for(var label:statuses)label.setText(value);}
     private void fail(Throwable error){String message=error.getMessage()==null?error.toString():error.getMessage();status(message);problems.accept(message);}
@@ -88,7 +94,40 @@ public final class ScriptWorkspace implements AutoCloseable {
     void releasePanel(java.awt.Component component){if(component instanceof JComponent panel&&panel.getClientProperty("epidemic.script.release") instanceof Runnable release){panel.putClientProperty("epidemic.script.release",null);release.run();}if(component instanceof java.awt.Container container)for(var child:container.getComponents())releasePanel(child);}
     Object editorToken(VirtualFile file){return sources.get(file);}
     void editorReleased(VirtualFile file,Object token){ui(()->{var source=sources.get(file);if(source!=token)return;if(FileEditorManager.getInstance(project).getAllEditors(file).length==0&&source!=null&&!FileDocumentManager.getInstance().isDocumentUnsaved(source.document())){sources.remove(file);file.putUserData(OWNER,null);}});}
-    public void refresh(){files.clear();try{Path base=root.get();if(base!=null&&Files.isDirectory(base.resolve("Scripts")))try(var paths=Files.walk(base.resolve("Scripts"),12)){paths.filter(p->p.toString().endsWith(".cs")&&!p.toString().contains(File.separator+"obj"+File.separator)).sorted().limit(512).forEach(files::addElement);}}catch(Exception error){fail(error);}filesChanged.run();}
+    private static Inventory inventory(Path base)throws IOException{
+        var paths=new ArrayList<Path>();var folders=new ArrayList<String>();Path canonical=base.toRealPath();
+        Files.walkFileTree(canonical,EnumSet.noneOf(java.nio.file.FileVisitOption.class),12,new java.nio.file.SimpleFileVisitor<Path>(){
+            private boolean full(){return paths.size()+folders.size()>=4096;}
+            @Override public java.nio.file.FileVisitResult preVisitDirectory(Path folder,java.nio.file.attribute.BasicFileAttributes attrs)throws IOException{
+                if(full())return java.nio.file.FileVisitResult.TERMINATE;
+                if(folder.equals(canonical))return java.nio.file.FileVisitResult.CONTINUE;
+                String name=folder.getFileName().toString().toLowerCase(Locale.ROOT);
+                if(name.startsWith(".")||Set.of("projectdata","cache","bin","obj").contains(name)||!folder.toRealPath().startsWith(canonical))return java.nio.file.FileVisitResult.SKIP_SUBTREE;
+                String relative=canonical.relativize(folder).toString().replace('\\','/');
+                folders.add(relative);
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+            @Override public java.nio.file.FileVisitResult visitFile(Path file,java.nio.file.attribute.BasicFileAttributes attrs){
+                if(attrs.isRegularFile()&&!file.getFileName().toString().startsWith("."))paths.add(file);
+                return full()?java.nio.file.FileVisitResult.TERMINATE:java.nio.file.FileVisitResult.CONTINUE;
+            }
+            @Override public java.nio.file.FileVisitResult visitFileFailed(Path file,IOException error){return java.nio.file.FileVisitResult.CONTINUE;}
+        });
+        paths.sort(Comparator.comparing(Path::toString,String.CASE_INSENSITIVE_ORDER));folders.sort(String.CASE_INSENSITIVE_ORDER);
+        return new Inventory(List.copyOf(paths),List.copyOf(folders));
+    }
+    public void refresh(){
+        if(closed||inventoryBusy)return;Path base=root.get();
+        if(base==null){inventoryRoot=null;if(!explorerFiles.isEmpty()||!explorerFolders.isEmpty()){explorerFiles=List.of();explorerFolders=List.of();files.clear();filesChanged.run();}return;}
+        inventoryBusy=true;
+        CompletableFuture.supplyAsync(()->{try{return inventory(base);}catch(IOException error){throw new CompletionException(error);}}).whenComplete((next,error)->ui(()->{
+            inventoryBusy=false;if(error!=null||!Objects.equals(base,root.get()))return;
+            boolean changed=!Objects.equals(base,inventoryRoot)||!explorerFiles.stream().map(Path::toString).toList().equals(next.files().stream().map(Path::toString).toList())||!explorerFolders.equals(next.folders());
+            if(!changed)return;inventoryRoot=base;explorerFiles=next.files();explorerFolders=next.folders();
+            var scripts=explorerFiles.stream().filter(path->path.startsWith(base.resolve("Scripts"))&&path.toString().toLowerCase(Locale.ROOT).endsWith(".cs")).limit(512).toList();
+            if(!Collections.list(files.elements()).equals(scripts)){files.clear();scripts.forEach(files::addElement);}filesChanged.run();
+        }));
+    }
     static String template(String name){return "using Epidemic.ScriptApi;\n\n[ScriptComponent(\"user."+name+"\")]\npublic sealed class "+name+"\n{\n    [ScriptField] public long Damage { get; set; } = 25;\n    [ScriptField] public double Range { get; set; } = 150.0;\n    [ScriptField] public double FireRate { get; set; } = 2.0;\n    [ScriptField] public long Health { get; set; } = 100;\n    [ScriptField] public bool Enabled { get; set; } = true;\n    [ScriptField] public string Label { get; set; } = \""+name+"\";\n\n    [GraphOperation(\"user."+name+".ApplyDamage.i64.v1\")]\n    public long ApplyDamage(long amount)\n    {\n        Health = checked(Health - amount);\n        return Health;\n    }\n}\n";}
     static Path installUiFontFiles(Path base) throws IOException {
         base=base.toRealPath();Path directory=base.resolve(".epidemic/samples/FIII_UI"),licenses=base.resolve("Licenses");Files.createDirectories(directory);Files.createDirectories(licenses);
@@ -130,18 +169,7 @@ public final class ScriptWorkspace implements AutoCloseable {
         for(int i=0;i<pngs.size();i++){var image=new java.awt.image.BufferedImage(16,16,java.awt.image.BufferedImage.TYPE_INT_ARGB);for(int y=2;y<14;y++)for(int x=2;x<14;x++)image.setRGB(x,y,colors[i]);try(var output=Files.newOutputStream(pngs.get(i),StandardOpenOption.CREATE_NEW)){if(!javax.imageio.ImageIO.write(image,"png",output))throw new IOException("PNG writer unavailable");}}
         refresh();return pngs;
     }
-    List<String> projectFolders(){
-        Path base=root.get();if(base==null)return List.of();var result=new ArrayList<String>();
-        try{Files.walkFileTree(base,EnumSet.noneOf(java.nio.file.FileVisitOption.class),8,new java.nio.file.SimpleFileVisitor<Path>(){
-            @Override public java.nio.file.FileVisitResult preVisitDirectory(Path folder,java.nio.file.attribute.BasicFileAttributes attrs){
-                if(folder.equals(base))return java.nio.file.FileVisitResult.CONTINUE;
-                String name=folder.getFileName().toString();
-                if(name.startsWith(".")||name.equals("Content")||name.equals("ProjectData")||name.equals("Cache")||name.equals("obj")||name.equals("bin"))return java.nio.file.FileVisitResult.SKIP_SUBTREE;
-                result.add(base.relativize(folder).toString().replace('\\','/'));
-                return result.size()>=256?java.nio.file.FileVisitResult.TERMINATE:java.nio.file.FileVisitResult.CONTINUE;
-            }
-        });}catch(IOException error){return List.of();}return result.stream().sorted().toList();
-    }
+    List<String> projectFolders(){return Objects.equals(root.get(),inventoryRoot)?explorerFolders:List.of();}
     void createFolder(String parent){try{
         if(snapshot.get()==null||snapshot.get().playing()||snapshot.get().storage()!=2)return;
         Path base=root.get().toRealPath(),folder=base.resolve(parent).normalize();
@@ -243,6 +271,7 @@ public final class ScriptWorkspace implements AutoCloseable {
         try{if(!name.matches("[\\p{L}_][\\p{L}\\p{N}_]{0,63}"))throw new IOException("Enter a C# class identifier");Path base=root.get().toRealPath();Path folder=base.resolve(relative).normalize();if(!folder.startsWith(base.resolve("Scripts")))throw new IOException("Choose a Scripts folder");Files.createDirectories(folder);if(!folder.toRealPath().equals(folder))throw new IOException("Scripts points outside project");Path file=folder.resolve(name+".cs");Files.writeString(file,template(name),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);refresh();open(file,1,false);}catch(Exception error){fail(error);}}
     public void choose(){var picker=new JFileChooser(root.get()==null?null:root.get().resolve("Scripts").toFile());picker.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("C# source","cs"));if(picker.showOpenDialog(null)==JFileChooser.APPROVE_OPTION)open(picker.getSelectedFile().toPath(),1,false);}
     public void open(Path path,int line,boolean openWith){try{
+        if(!path.toString().toLowerCase(Locale.ROOT).endsWith(".cs")||root.get()==null||!path.toAbsolutePath().normalize().startsWith(root.get().resolve("Scripts").toAbsolutePath().normalize()))throw new IOException("Unsupported file: "+path.getFileName()+". Code Space opens C# in Scripts; use Import/Watch Content for supported assets.");
         path=checked(path);String choice=preferences.get(projectKey(),preferences.get("choice","built-in"));
         if(openWith){String[] options={"Built-in Code Space","JetBrains Rider","Choose executable…"};var remember=new JCheckBox("Remember my choice");var projectOnly=new JCheckBox("For this project only");var form=new JPanel(new BorderLayout());form.add(new JLabel("Open "+path.getFileName()),BorderLayout.NORTH);var scope=new JPanel(new java.awt.GridLayout(0,1));scope.add(remember);scope.add(projectOnly);form.add(scope,BorderLayout.SOUTH);int selected=JOptionPane.showOptionDialog(null,form,"Open With",JOptionPane.DEFAULT_OPTION,JOptionPane.PLAIN_MESSAGE,null,options,options[0]);if(selected<0)return;choice=selected==0?"built-in":selected==1?"rider":"custom";if(selected==2){var picker=new JFileChooser();if(picker.showOpenDialog(null)!=JFileChooser.APPROVE_OPTION)return;preferences.put("custom",picker.getSelectedFile().getAbsolutePath());}if(remember.isSelected())preferences.put(projectOnly.isSelected()?projectKey():"choice",choice);}
         if(!choice.equals("built-in")){Path executable=choice.equals("rider")?rider():Path.of(preferences.get("custom",""));if(executable!=null&&Files.isRegularFile(executable)&&executable.toString().toLowerCase(Locale.ROOT).endsWith(".exe")){var args=new ArrayList<String>();args.add(executable.toString());if(choice.equals("rider"))args.addAll(List.of("--line",Integer.toString(Math.max(1,line)),"--column","1"));args.add(path.toString());try{new ProcessBuilder(args).start();return;}catch(IOException failed){problems.accept("External editor could not start: "+failed.getMessage());}}else problems.accept("External editor unavailable; opening built-in Code Space");}
@@ -392,5 +421,5 @@ public final class ScriptWorkspace implements AutoCloseable {
         }});timer.start();return released;
     }
     public void cancel(){cancelled=true;++epoch;Process process=build;if(process!=null){process.descendants().forEach(ProcessHandle::destroyForcibly);process.destroyForcibly();}status("Build cancellation requested; published generations are retained");}
-    public void close(){closed=true;cancel();background.shutdownNow();}
+    public void close(){closed=true;inventoryTimer.stop();cancel();background.shutdownNow();}
 }

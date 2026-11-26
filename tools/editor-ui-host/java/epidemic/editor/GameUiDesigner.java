@@ -63,16 +63,19 @@ public final class GameUiDesigner implements AutoCloseable {
         if(identity.kind()==4){bar.add(button("Add Screen…",this::addScreen));bar.add(button("Add Transition…",this::addTransition));bar.add(button("Use for Play",()->submit("use")));}
         status.setPreferredSize(new Dimension(0,24));
         root.add(bar,BorderLayout.NORTH);status.setBorder(BorderFactory.createEmptyBorder(3,8,3,8));root.add(status,BorderLayout.SOUTH);
-        if(canvas!=null){var split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,outline,canvas);split.setResizeWeight(0);split.setDividerLocation(210);split.setMinimumSize(new Dimension(0,0));outline.setMinimumSize(new Dimension(0,0));canvas.setMinimumSize(new Dimension(0,0));root.add(split);installCanvas();}
+        if(canvas!=null){outline.setMinimumSize(new Dimension(0,0));outline.setPreferredSize(new Dimension(230,360));canvas.setMinimumSize(new Dimension(0,0));root.add(canvas);installCanvas();}
         else root.add(new JScrollPane(flowCanvas));
         var literalTreeRenderer=new DefaultTreeCellRenderer();literalTreeRenderer.putClientProperty("html.disable",true);hierarchy.setCellRenderer(literalTreeRenderer);hierarchy.setName("ui.hierarchy");hierarchy.setRootVisible(false);hierarchy.getSelectionModel().setSelectionMode(TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION);
         hierarchy.addTreeSelectionListener(e->{if(updating)return;selected.clear();var paths=hierarchy.getSelectionPaths();if(paths!=null)for(var path:paths){var object=((DefaultMutableTreeNode)path.getLastPathComponent()).getUserObject();if(object instanceof GameUiModel.Widget w)selected.add(w.id());}buildInspector();selectionOverlay();});
+        hierarchy.addMouseListener(new MouseAdapter(){private void show(MouseEvent event){if(!event.isPopupTrigger()||document==null)return;var path=hierarchy.getPathForLocation(event.getX(),event.getY());if(path!=null&&!hierarchy.isPathSelected(path))hierarchy.setSelectionPath(path);widgetMenu(40,40).show(hierarchy,event.getX(),event.getY());}public void mousePressed(MouseEvent event){show(event);}public void mouseReleased(MouseEvent event){show(event);}});
         installHierarchyDrag();buildPalette();installKeys(root);installKeys(hierarchy);
         root.addHierarchyListener(e->{if((e.getChangeFlags()&HierarchyEvent.SHOWING_CHANGED)!=0&&root.isShowing())inspect();});
         SwingUtilities.invokeLater(this::inspect);
     }
     public JComponent component(){return root;}
     public JComponent palette(){return palette;}
+    public JComponent hierarchy(){return outline;}
+    public void activate(){inspect();}
     public JComponent inspector(){return inspector;}
     public JComponent preferredFocus(){return canvas!=null?root:flowCanvas;}
     public NativeViewport viewport(){return canvas;}
@@ -98,14 +101,15 @@ public final class GameUiDesigner implements AutoCloseable {
     public void refresh(Bridge.Reply reply){
         if(closed||reply==null||reply.snapshot()==null)return;
         if(reply.generation()!=identity.generation()||reply.snapshot().project()!=identity.project()){status.setText("Project changed — reopen document");return;}
-        dto=reply.ui();lockForm(propertyForm,!editable());
-        if(dto.document()==identity.id()&&!dto.model().isEmpty())try{
+        var incoming=reply.ui();lockForm(propertyForm,!editable());
+        if(incoming.document()==identity.id()&&!incoming.model().isEmpty())try{
+            dto=incoming;
             if(!appliedModel.equals(dto.model())){appliedModel=dto.model();if(identity.kind()==3)document=GameUiModel.document(dto.model());else flow=GameUiModel.flow(dto.model());refreshTree();if(!editors.values().stream().anyMatch(Component::hasFocus))buildInspector();flowCanvas.repaint();}
             else updateFields();
             applyFrame();status.setForeground(dto.problems().isEmpty()?Theme.SECONDARY:Theme.WARNING);
             status.setText(dto.problems().isEmpty()?(reply.snapshot().playing()?"Authoring locked during Play":"Native document · drag commits one Undo step") : dto.problems().getFirst());
         }catch(Exception e){problem(e);}
-        else if(root.isShowing()&&reply.snapshot().revision()!=requestedRevision)inspect();
+        else if(root.isShowing()&&(document==null&&flow==null||reply.snapshot().revision()!=requestedRevision))inspect();
     }
     private static void lockForm(Container container,boolean lock){for(Component child:container.getComponents()){if(child instanceof JComponent component){Object previous=component.getClientProperty("ui.enabledBeforePlay");if(lock&&previous==null){component.putClientProperty("ui.enabledBeforePlay",component.isEnabled());component.setEnabled(false);}else if(!lock&&previous instanceof Boolean enabled){component.setEnabled(enabled);component.putClientProperty("ui.enabledBeforePlay",null);}}if(child instanceof Container nested)lockForm(nested,lock);}}
     private void applyFrame(){
@@ -138,9 +142,9 @@ public final class GameUiDesigner implements AutoCloseable {
         tree.addTreeSelectionListener(e->{var n=tree.getLastSelectedPathComponent();if(n instanceof DefaultMutableTreeNode node&&node.getUserObject() instanceof Integer kind)paletteKind=kind;});
         tree.addMouseListener(new MouseAdapter(){public void mouseClicked(MouseEvent e){if(e.getClickCount()==2)addWidget(paletteKind,40,40);}});
         tree.setDragEnabled(true);tree.setTransferHandler(new TransferHandler(){private static final long serialVersionUID=1L;public int getSourceActions(JComponent c){return COPY;}protected Transferable createTransferable(JComponent c){return new StringSelection("EPUI-WIDGET:"+paletteKind);}});
-        palette.add(new JScrollPane(tree));var actions=Theme.actionRows();actions.add(button("Add Widget",()->addWidget(paletteKind,40,40)));palette.add(actions,BorderLayout.SOUTH);
+        palette.add(new JScrollPane(tree));var actions=Theme.actionRows();var add=button("Add Widget",()->addWidget(paletteKind,40,40));add.setName("ui.palette.add");actions.add(add);palette.add(actions,BorderLayout.SOUTH);
     }
-    private void addWidget(int kind,double x,double y){if(document!=null)submit("add",Integer.toString(kind),id(document.root()),Double.toString(x),Double.toString(y));}
+    private void addWidget(int kind,double x,double y){if(document==null){status.setText("Loading native UI document — retry after it opens");inspect();return;}var selected=widget();long parent=selected!=null&&Set.of(0,1,10,11,12,13).contains(selected.kind())?selected.id():selected==null?document.root():selected.parent();submit("add",Integer.toString(kind),id(parent),Double.toString(x),Double.toString(y));}
     private record HierarchyDrag(long generation,long project,long document,long revision,String ids){}
     private static final DataFlavor HIERARCHY_FLAVOR=new DataFlavor(DataFlavor.javaJVMLocalObjectMimeType+";class="+HierarchyDrag.class.getName(),"UI hierarchy");
     private void installHierarchyDrag(){
@@ -163,7 +167,8 @@ public final class GameUiDesigner implements AutoCloseable {
             var asset=UiPanels.uiResource(t,latest.get());long target=canvas.uiPick(e.getLocation().x,e.getLocation().y,true);if(asset!=null&&target!=0){String path=asset.path().toLowerCase(Locale.ROOT);submit("set",id(target),path.endsWith(".ttf")||path.endsWith(".otf")?"font":"image",id(asset.id()));e.dropComplete(true);}else e.dropComplete(false);
         }catch(Exception error){problem(error);e.dropComplete(false);}}});
     }
-    private void popup(MouseEvent event){var menu=new JPopupMenu();var add=new JMenu("Add");for(int kind=1;kind<GameUiModel.KINDS.length;kind++){final int type=kind;var item=new JMenuItem(GameUiModel.KINDS[kind]);item.addActionListener(e->{var point=canvas.uiPoint(event.getX(),event.getY());addWidget(type,point[0],point[1]);});add.add(item);}menu.add(add);for(String action:List.of("copy","cut","paste","duplicate","delete","group","ungroup")){var item=new JMenuItem(action);item.addActionListener(e->shortcut(action));menu.add(item);}var align=new JMenu("Align");for(String mode:List.of("left","center","top","middle")){var item=new JMenuItem(mode);item.addActionListener(e->submit("align",selectedIds(),mode));align.add(item);}menu.add(align);menu.show(canvas,event.getX(),event.getY());}
+    private JPopupMenu widgetMenu(double x,double y){var menu=new JPopupMenu();var add=new JMenu("Add");for(int kind=1;kind<GameUiModel.KINDS.length;kind++){final int type=kind;var item=new JMenuItem(GameUiModel.KINDS[kind]);item.addActionListener(e->addWidget(type,x,y));add.add(item);}add.setEnabled(editable());menu.add(add);for(String action:List.of("copy","cut","paste","duplicate","delete","group","ungroup")){var item=new JMenuItem(action);item.setEnabled(editable());item.addActionListener(e->shortcut(action));menu.add(item);}var align=new JMenu("Align");for(String mode:List.of("left","center","top","middle")){var item=new JMenuItem(mode);item.addActionListener(e->submit("align",selectedIds(),mode));align.add(item);}menu.add(align);return menu;}
+    private void popup(MouseEvent event){var point=canvas.uiPoint(event.getX(),event.getY());widgetMenu(point[0],point[1]).show(canvas,event.getX(),event.getY());}
     private void section(String title){var label=new JLabel(title);label.setBorder(BorderFactory.createEmptyBorder(12,8,4,8));label.setForeground(Theme.SECONDARY);label.setAlignmentX(Component.LEFT_ALIGNMENT);propertyForm.add(label);}
     private void row(String label,JComponent control){var panel=new JPanel(new BorderLayout(6,2));panel.setBorder(BorderFactory.createEmptyBorder(2,8,2,8));panel.add(new JLabel(label),BorderLayout.NORTH);panel.add(control);panel.setAlignmentX(Component.LEFT_ALIGNMENT);panel.setMaximumSize(new Dimension(Integer.MAX_VALUE,control instanceof JScrollPane?100:65));propertyForm.add(panel);}
     private void field(String key,String label,String value){boolean color=Set.of("background","foreground","border","hover","pressed","disabled","focus").contains(key);var text=new JTextField(color?String.format("#%08X",Long.parseUnsignedLong(value)):value);text.setName("ui.field."+key);text.setMinimumSize(new Dimension(0,24));editors.put(key,text);row(label,text);text.getDocument().addDocumentListener(new DocumentListener(){private void changed(){if(!updating){drafts.put(id(formWidget)+":"+key,text.getText());draftChanged.run();}}public void insertUpdate(DocumentEvent e){changed();}public void removeUpdate(DocumentEvent e){changed();}public void changedUpdate(DocumentEvent e){changed();}});text.addActionListener(e->commit(key));text.getInputMap().put(KeyStroke.getKeyStroke("ESCAPE"),"ui.revert");text.getActionMap().put("ui.revert",new AbstractAction(){private static final long serialVersionUID=1L;public void actionPerformed(ActionEvent e){drafts.remove(id(formWidget)+":"+key);updateFields();draftChanged.run();}});}
@@ -183,7 +188,8 @@ public final class GameUiDesigner implements AutoCloseable {
         if(w==null){section("Select a widget in Canvas or hierarchy");return;}
         section(GameUiModel.KINDS[w.kind()]);for(String key:List.of("name","text","accessibility","localization"))field(key,key,w.get(key));
         for(String key:List.of("visible","enabled","clip","blocksInput")){var check=new JCheckBox(key,w.get(key).equals("1"));check.addActionListener(e->set(key,check.isSelected()?"1":"0"));row("",check);}
-        section("Layout / anchors");for(String key:List.of("x","y","width","height","rotation","anchorMinX","anchorMinY","anchorMaxX","anchorMaxY","pivotX","pivotY","minWidth","minHeight","maxWidth","maxHeight","padding","spacing","columns","order","opacity"))field(key,key,w.get(key));
+        section("Layout / anchors");for(String key:List.of("x","y","width","height","rotation","anchorMinX","anchorMinY","anchorMaxX","anchorMaxY","minWidth","minHeight","maxWidth","maxHeight","padding","spacing","columns","order","opacity"))field(key,key,w.get(key));
+        section("Pivot · normalized 0–1");field("pivotX","Pivot X · left 0 / center 0.5 / right 1",w.get("pivotX"));field("pivotY","Pivot Y · top 0 / center 0.5 / bottom 1",w.get("pivotY"));
         choose("Size mode",List.of("Fixed","Stretch","Content"),s->set("sizeMode",Integer.toString(List.of("Fixed","Stretch","Content").indexOf(s))));
         choose("Parent",document.widgets().stream().filter(v->v.id()!=w.id()).toList(),p->set("parent",id(p.id())));
         section("Binding");choose("Native Schema field",dto.bindings(),b->set("binding",b.encoded()));row("",button("Clear Binding",()->set("clearBinding","1")));choose("Binding target",List.of("Auto","Text","Value","Visible","Enabled"),v->set("bindingTarget",Integer.toString(List.of("Auto","Text","Value","Visible","Enabled").indexOf(v))));choose("Progress maximum",dto.bindings().stream().filter(b->b.kind()<2).toList(),b->set("maximumBinding",b.encoded()));
@@ -242,5 +248,5 @@ public final class GameUiDesigner implements AutoCloseable {
         FlowCanvas(){setPreferredSize(new Dimension(1800,1000));setFocusable(true);var mouse=new MouseAdapter(){public void mousePressed(MouseEvent e){requestFocusInWindow();if(flow!=null)for(var s:flow.screens())if(new Rectangle((int)s.x(),(int)s.y(),220,80).contains(e.getPoint())){dragging=s;origin=e.getPoint();var current=latest.get();flowGeneration=current.generation();flowRevision=current.snapshot().revision();break;}}public void mouseDragged(MouseEvent e){if(dragging!=null){dx=e.getX()-origin.x;dy=e.getY()-origin.y;repaint();}}public void mouseReleased(MouseEvent e){if(dragging!=null){commands.execute(flowGeneration,flowRevision,44,"screen-set",id(identity.id()),id(dragging.id()),"position",(dragging.x()+dx)+","+(dragging.y()+dy)).whenComplete((reply,error)->SwingUtilities.invokeLater(()->{if(error!=null)problem(error);}));dragging=null;dx=dy=0;repaint();}}public void mouseClicked(MouseEvent e){if(e.getClickCount()==2&&flow!=null)for(var s:flow.screens())if(new Rectangle((int)s.x(),(int)s.y(),220,80).contains(e.getPoint())){editScreen(s);break;}}};addMouseListener(mouse);addMouseMotionListener(mouse);}
         protected void paintComponent(Graphics graphics){super.paintComponent(graphics);var g=(Graphics2D)graphics.create();g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);g.setColor(Theme.DOCUMENT);g.fillRect(0,0,getWidth(),getHeight());if(flow!=null){for(var t:flow.transitions()){var a=flow.screens().stream().filter(s->s.id()==t.source()).findFirst().orElse(null);var b=flow.screens().stream().filter(s->s.id()==t.target()).findFirst().orElse(null);if(a!=null&&b!=null){g.setColor(Theme.ACCENT);g.drawLine((int)a.x()+220,(int)a.y()+40,(int)b.x(),(int)b.y()+40);g.setColor(Theme.SECONDARY);g.drawString(t.event(),(int)(a.x()+b.x())/2+100,(int)(a.y()+b.y())/2+30);}}for(var s:flow.screens()){int x=(int)(s.x()+(s==dragging?dx:0)),y=(int)(s.y()+(s==dragging?dy:0));g.setColor(Theme.ELEVATED);g.fillRoundRect(x,y,220,80,8,8);g.setColor(s.id()==flow.entry()?Theme.ACCENT:Theme.BORDER);g.drawRoundRect(x,y,220,80,8,8);g.setColor(Theme.TEXT);g.drawString(s.name(),x+12,y+28);g.setColor(Theme.SECONDARY);g.drawString(s.modal()?"Modal / blocks gameplay":"Screen",x+12,y+54);}}g.dispose();}
     }
-    @Override public void close(){closed=true;drafts.clear();if(canvas!=null)canvas.gameUi("","");root.removeAll();palette.removeAll();inspector.removeAll();}
+    @Override public void close(){closed=true;drafts.clear();if(canvas!=null)canvas.gameUi("","");outline.setViewportView(null);root.removeAll();palette.removeAll();inspector.removeAll();}
 }

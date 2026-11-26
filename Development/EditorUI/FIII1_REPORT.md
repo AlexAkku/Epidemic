@@ -50,7 +50,7 @@ Git staged diff check и проверка соответствия staged SHA512
 ## Сборка для ручной приёмки
 
 ```powershell
-& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\faa35d06c0224eb0b492b2156e736ddb\EpidemicEditor\EpidemicEditor.exe'
+& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\82fe4c19e1ae41c9943d990f5c79b2b5\EpidemicEditor\EpidemicEditor.exe'
 ```
 
 Это новый проверенный образ. `Temp/U/distribution` и прежний ярлык могут указывать на принятую F-II сборку. Полная инструкция: [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md). Исходный demo: `Samples/FIII_2D_Production_Demo`; проверять отдельную копию.
@@ -75,3 +75,19 @@ Git staged diff check и проверка соответствия staged SHA512
 Визуальный owner gate не закрыт автоматической матрицей. Функциональных технических блокеров передачи на ручную проверку нет. Aggregate static остаётся FAIL по указанному историческому backlog; эти сообщения не подавлены и не объявлены PASS.
 
 Ручные DPI/IME/визуальная оценка остаются NOT RUN до подтверждения владельца. Windows game runner/export относятся к F-III.3–4; текущий Game View не выдаётся за отдельный game distribution.
+
+
+## Разбор ручной проверки 26 ноября 2026
+
+Отправная точка исправлений: `c8994bd`. Владелец подтвердил пункты 1–3, 5, 7, 8 и 10 основной инструкции. Пункты 4, 6, 9 и 11 требуют повторной приёмки исправлений; 12 уточнён, 13 и далее ещё NOT RUN. **F-III.1-GATE остаётся AWAITING MANUAL ACCEPTANCE; F-III.2 не начат.**
+
+Исправлено:
+
+- Project Explorer обновляет ограниченную файловую проекцию проекта в фоне раз в секунду, без переключения Show Internal и без authoring-транзакции. Видны внешние пустые папки, C# и неподдерживаемые файлы. Зарегистрированные Content assets не дублируются. Открытие неподдерживаемого файла выдаёт понятную ошибку; обход внешних каталогов через links запрещён, служебные каталоги исключены.
+- Graph Save последовательно сбрасывает drafts открытых редакторов и ждёт предыдущую native мутацию. Подключённый literal больше не сохраняет скрытый draft; draft переносится на новую revision только при неизменившемся исходном native значении. Настоящие конфликты revision и невалидные видимые значения продолжают блокировать Save. В SDK исправлены неверный PortKind нового теста и доставка smoke-only read-only отчёта во время запроса; production allowlist и guards не ослаблены. Старый native sprite pixel-test теперь измеряет геометрию по сглаженному краю, сохраняя проверку точного interior color и прежнюю погрешность пропорций; измерение только непрозрачных пикселей давало ложный FAIL на 219×108 вместо покрываемого 221×110.
+- UI Palette/Inspector/Hierarchy принадлежат активному FileEditor, а не глобальной selection другого документа. Новый UI Document хранит собственный native DTO; Add, double-click и drag/drop используют его document ID. Кнопка Add использует выбранный контейнер или родителя выбранного виджета.
+- UI Hierarchy перенесена в самостоятельную левую Tool Window рядом с Navigation, при первой регистрации скрыта. Добавлены ПКМ Add/clipboard/group/align; команды используют существующий native workspace. Pivot X/Y получили явный отдельный раздел с обозначениями 0 / 0.5 / 1. Подробный рецепт resize/pivot и повторной проверки находится в конце ручной инструкции.
+
+Проверка тиков: native replay пяти одинаковых Entity с общей Input-based damage-схемой прошёл, включая разный wall-clock pacing, повторные explicit/autostart запуски и завершённые tick boundaries. Это подтверждение проверяемой fixture, а не воспроизведение неизвестного пользовательского проекта. Нормальное выполнение одинакового урона по одному экземпляру в разные завершённые тики **не принимается как контракт**. Step to Node и breakpoint могут оставить debugger на частичном тике; UI binding читает последнюю committed publication. Канонический gameplay snapshot публикуется после завершения native тика; Java не владеет временем, scheduler или Graph VM. Подробный контракт добавлен в FIII_DATA_ADR.
+
+Текущие адресные проверки: native Gameplay replay — PASS (11.42 s); Java registry/Recent — PASS (47 panels, 77 schemas / 570 fields); проверка изменённых UI файлов через Impeccable detect — без находок. Предыдущие неуспешные SDK прогоны не считаются PASS. Итоговая standalone Release упаковка и полный штатный SDK smoke — **PASS (360.02 s)**. Проверены внешние пустые Content/обычные папки и файлы без ручного refresh, unsupported open, Graph inline Save/rebase/hidden drafts, новый вручную созданный UI Document при чужой global selection, sidebar hierarchy Delete/Undo/Save, пять Input-based Entity с Health=93 на одном native tick, UI native DirectWrite/lifecycle, 100 close cycles, reconnect и shutdown surfaces=0 без owned launcher/CEF процессов. CEF sandbox/CSP и прежние managed/asset/Scene/Graph регрессии этого SDK также прошли. C++ production в этом исправлении не менялся; полный CTest и прежний static backlog заново не квалифицированы.

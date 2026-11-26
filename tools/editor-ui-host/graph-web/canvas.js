@@ -356,13 +356,24 @@ window.graphReferenceHit=(awtX,awtY,width,height)=>{
 window.graphReferenceFeedback=text=>note(text||'Alt-drag reference input ↔ Scene / Hierarchy · Escape cancels');
 
 window.graphAction=(name,attempt=0)=>{if(rendering||pending){if(attempt<120)setTimeout(()=>window.graphAction(name,attempt+1),16);else note('Graph is still busy; retry the command.');return;}const active=document.activeElement;if(active?.matches('input,textarea,[contenteditable=true]')){if(['copy','cut','paste'].includes(name))window.nativeGraph(JSON.stringify({nonce:window.graphNonce,revision:snapshot.revision,action:'text-shortcut',args:[name]}));else if(name==='delete')document.execCommand('delete');return;}action(name);};
+function literalFields(dto){
+    const fields=[],recipe=snapshot.catalogue.find(r=>r.type===dto.type);
+    if(recipe?.operation===0)fields.push({id:dto.id,label:'Value',value:dto.previewDefault,floating:dto.numericType==='f64',action:'inputvalue'});
+    for(const port of dto.ports)if(port.defaultValue!==undefined&&!snapshot.edges.some(e=>e.input===port.id))fields.push({id:port.id,label:port.name,value:port.defaultValue,floating:port.floating===true,action:'literal'});
+    return fields;
+}
+function sameLiteral(a,b,floating){try{return String(a)===String(b)||(floating?/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(String(a))&&Number.isFinite(Number(a))&&Number.isFinite(Number(b))&&Number(a)===Number(b):/^[-+]?\d+$/.test(String(a))&&/^[-+]?\d+$/.test(String(b))&&BigInt(a)===BigInt(b));}catch{return false;}}
+function reconcileInlineDrafts(){
+    const available=new Map();for(const node of snapshot.nodes)for(const field of literalFields(node))available.set(field.id,field);
+    for(const [id,draft] of inlineDrafts){const field=available.get(id);if(!field||sameLiteral(draft.value,field.value,field.floating)){inlineDrafts.delete(id);continue;}
+        // Rebase only across unrelated edits. A changed native value remains a conflict.
+        if(sameLiteral(draft.baseValue,field.value,field.floating))draft.revision=snapshot.revision;
+    }
+}
 function renderLiterals(){
+    reconcileInlineDrafts();
     for(const dto of snapshot?.nodes||[]){const element=nodeElement(dto.id);if(!element)continue;
-        const recipe=snapshot.catalogue.find(r=>r.type===dto.type);
-        const fields=[];
-        if(recipe?.operation===0)fields.push({id:dto.id,label:'Value',value:dto.previewDefault,floating:dto.numericType==='f64',action:'inputvalue'});
-        for(const port of dto.ports)if(port.defaultValue!==undefined&&!snapshot.edges.some(e=>e.input===port.id))fields.push({id:port.id,label:port.name,value:port.defaultValue,floating:port.floating===true,action:'literal'});
-        for(const field of fields){const draft=inlineDrafts.get(field.id);if(draft&&draft.revision!==snapshot.revision){try{if(draft.value===String(field.value)||(field.floating&&/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(draft.value)&&Number.isFinite(Number(draft.value))&&Object.is(Number(draft.value),Number(field.value)))||(/^[-+]?\d+$/.test(draft.value)&&BigInt(draft.value).toString()===String(field.value)))inlineDrafts.delete(field.id);}catch{}}}
+        const fields=literalFields(dto);
         let panel=element.querySelector('.node-literals');if(!panel){panel=document.createElement('div');panel.className='node-literals';(element.querySelector('[data-testid=node]')||element).append(panel);}
         const signature=JSON.stringify([snapshot.readonly,dto.numeric,dto.numericMode,dto.numericType,fields.map(f=>[f.id,String(f.value)])]);
         if(panel.contains(document.activeElement)&&document.activeElement.matches('input,textarea,[contenteditable=true]')){for(const field of fields){const input=[...panel.querySelectorAll('input')].find(e=>e.dataset.literalId===field.id);if(input)input.dataset.nativeValue=String(field.value);}continue;}if(panel.dataset.signature===signature)continue;panel.dataset.signature=signature;panel.replaceChildren();
@@ -379,14 +390,14 @@ function renderLiterals(){
         }
         for(const field of fields){const label=document.createElement('label');label.textContent=field.label;const input=document.createElement('input');input.type='text';input.inputMode='decimal';input.value=inlineDrafts.get(field.id)?.value??String(field.value);input.dataset.nativeValue=String(field.value);input.dataset.literalId=field.id;input.setAttribute('aria-label',field.label+' numeric literal');input.disabled=snapshot.readonly;
             for(const event of ['pointerdown','pointerup','click','dblclick'])input.addEventListener(event,e=>e.stopPropagation());
-            input.oninput=()=>inlineDrafts.set(field.id,{...field,value:input.value,revision:inlineDrafts.get(field.id)?.revision??snapshot.revision});
+            input.oninput=()=>inlineDrafts.set(field.id,{...field,value:input.value,baseValue:inlineDrafts.get(field.id)?.baseValue??input.dataset.nativeValue,revision:inlineDrafts.get(field.id)?.revision??snapshot.revision});
             input.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){inlineDrafts.delete(field.id);input.value=input.dataset.nativeValue;input.blur();}else if(e.key==='Enter'){input.blur();}});
             input.onchange=()=>{if(input.value!==input.dataset.nativeValue)send(field.action,field.id,input.value);};label.append(input);panel.append(label);
         }
     }
 }
 
-window.graphFlushInline=()=>window.nativeGraph(JSON.stringify({nonce:window.graphNonce,action:'flush-inline',args:[...inlineDrafts.values()].map(f=>[f.action,f.id,String(f.value),f.revision])}));
+window.graphFlushInline=()=>queue.then(()=>{reconcileInlineDrafts();window.nativeGraph(JSON.stringify({nonce:window.graphNonce,action:'flush-inline',args:[...inlineDrafts.values()].map(f=>[f.action,f.id,String(f.value),f.revision])}));});
 
 // A separate read-only projection: it never invokes editor/history/nativeGraph.
 window.graphRuntime=value=>{

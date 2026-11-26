@@ -25,8 +25,9 @@ public final class UiTests {
     }
     static void presentation() throws Exception {
         Catalog catalog = new Catalog();
-        require(catalog.panels().size() == 46, "Panel coverage changed");
+        require(catalog.panels().size() == 47, "Panel coverage changed");
         require(catalog.schemas().size() == 77 && catalog.schemas().stream().mapToInt(s -> s.fields().size()).sum() == 570, "Field coverage changed");
+        require(catalog.panel("ui.hierarchy").anchor().equals("dock.left.ui")&&!catalog.panel("ui.hierarchy").initial(),"UI hierarchy must have a separate collapsed left tool window");
         require(catalog.panel("prefab.editor").anchor().equals("dock.center.right.primary"), "Prefab must be on right");
         require(catalog.panel("project.explorer").order() == 1 && catalog.panel("scene.hierarchy").order() == 2, "Left tab order");
         require(!catalog.contains("scene.editor:0") && !catalog.contains("scene.editor:wrong"), "Invalid typed document ID accepted");
@@ -37,7 +38,7 @@ public final class UiTests {
         for (String name : List.of("CON", "COM1.txt", "LPT9", "a/b", "a?", "bad.", "bad ", "\n", "..", ""))
             require(!ProjectNames.valid(name), "Invalid Windows name accepted: " + name);
         require(ProjectNames.valid("Новая игра 2") && ProjectNames.valid("CONSOLE"), "Valid Unicode name rejected");
-        System.out.println("PASS U4/U5/U6 registry 46 panels, 77 schemas/570 fields, planned gate and project names; Platform owns layout");
+        System.out.println("PASS U4/U5/U6 registry 47 panels, 77 schemas/570 fields, planned gate and project names; Platform owns layout");
     }
     static Bridge.Snapshot recentSnapshot(Path path, int n) {
         return new Bridge.Snapshot(1,1,1,0,2,n,n,path.toString(),"Игра " + n,new Bridge.Selection(0,0,0),List.of(),List.of(),List.of());

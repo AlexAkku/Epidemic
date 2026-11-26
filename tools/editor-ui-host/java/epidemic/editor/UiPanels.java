@@ -26,7 +26,7 @@ public final class UiPanels {
     private final java.util.List<java.util.function.Consumer<Bridge.GameUi>> uiReaders=new ArrayList<>();
     private final Map<String,JPanel> uiToolHosts=new HashMap<>();
     public void gameUiCommands(java.util.function.Function<String[],java.util.concurrent.CompletableFuture<Bridge.Reply>> commands,java.util.function.Function<String,JComponent> tools){uiCommands=commands;uiToolProvider=tools;}
-    public void gameUi(Bridge.GameUi data){graphTools.forEach(tool->tool.gameUi(data));uiReaders.forEach(reader->reader.accept(data));for(var entry:uiToolHosts.entrySet()){JComponent body=uiToolProvider.apply(entry.getKey());JPanel host=entry.getValue();if(body!=null&&(host.getComponentCount()!=1||host.getComponent(0)!=body)){host.removeAll();host.add(body);host.revalidate();host.repaint();}}}
+    public void gameUi(Bridge.GameUi data){graphTools.forEach(tool->tool.gameUi(data));uiReaders.forEach(reader->reader.accept(data));for(var entry:uiToolHosts.entrySet()){JComponent body=uiToolProvider.apply(entry.getKey());JPanel host=entry.getValue();if(body==null){if(host.getComponentCount()!=1||!(host.getComponent(0) instanceof JLabel)){host.removeAll();host.add(new JLabel("Open a UI Document or UI Flow"));host.revalidate();host.repaint();}}else if(host.getComponentCount()!=1||host.getComponent(0)!=body){host.removeAll();host.add(body);host.revalidate();host.repaint();}}}
 
     private final Deque<Bridge.RuntimeSession> runtimeHistory=new ArrayDeque<>();
     public void runtime(Bridge.RuntimeSession frame){if(runtime.session()!=0&&!runtime.trace().isEmpty()&&(runtime.session()!=frame.session()||runtime.connection()!=frame.connection()||runtime.generation()!=frame.generation())){runtimeHistory.addLast(runtime.eventsOnly());if(runtimeHistory.size()>4)runtimeHistory.removeFirst();}runtime=frame;runtimeReaders.forEach(reader->reader.accept(frame));}
@@ -181,7 +181,7 @@ public final class UiPanels {
     private void structure(Consumer<Bridge.Snapshot> reader) { structureReaders.add(reader); reader.accept(snapshot); }
     private JComponent create(String id) {
         String base = id.contains(":") ? id.substring(0, id.indexOf(':')) : id;
-        if(base.equals("ui.palette")||base.equals("ui.inspector")){var host=new JPanel(new BorderLayout());host.setMinimumSize(new Dimension(0,0));host.setPreferredSize(new Dimension(240,360));host.add(new JLabel("Open a UI Document or UI Flow"));uiToolHosts.put(base,host);return host;}
+        if(base.equals("ui.palette")||base.equals("ui.inspector")||base.equals("ui.hierarchy")){var host=new JPanel(new BorderLayout());host.setMinimumSize(new Dimension(0,0));host.setPreferredSize(new Dimension(240,360));host.add(new JLabel("Open a UI Document or UI Flow"));uiToolHosts.put(base,host);return host;}
 
         if(Set.of("game.runtime.inspector","game.session").contains(base)){var inspector=new RuntimeInspector();runtimeReaders.add(inspector::refresh);inspector.refresh(runtime);return inspector;}
         if(base.equals("game.controls")){var controls=new RuntimeGameView((c,g,s,a,args)->runtimeCommand.execute(c,g,s,a,args),false);observe(value->controls.refresh(value,runtime));runtimeReaders.add(frame->controls.refresh(snapshot,frame));return controls;}
@@ -457,7 +457,7 @@ public final class UiPanels {
         JPanel panel = Theme.island(new BorderLayout(4, 4));
         JTextField search = new JTextField(); search.setToolTipText("Search documents / assets");
         JLabel breadcrumb = Theme.label("Project / Content", true);
-        JTree tree = new JTree(new DefaultMutableTreeNode("Choose a project")); tree.setRootVisible(true);
+        JTree tree = new JTree(new DefaultMutableTreeNode("Choose a project")); tree.setName("project.explorer.tree"); tree.setRootVisible(true);
         tree.setCellRenderer(new DefaultTreeCellRenderer(){public Component getTreeCellRendererComponent(JTree owner,Object value,boolean selected,boolean expanded,boolean leaf,int row,boolean focus){
             super.getTreeCellRendererComponent(owner,value,selected,expanded,leaf,row,focus);Object item=((DefaultMutableTreeNode)value).getUserObject();
             if(item instanceof ProjectFolderRow||item instanceof FolderRow)setIcon(expanded?getOpenIcon():getClosedIcon());return this;
@@ -493,17 +493,19 @@ public final class UiPanels {
             DefaultMutableTreeNode root = new DefaultMutableTreeNode(snapshot == null ? "Choose a project" : snapshot.title());
             DefaultMutableTreeNode docs = new DefaultMutableTreeNode(new ProjectFolderRow("Documents")), assets = new DefaultMutableTreeNode(new FolderRow("")); root.add(docs); root.add(assets); var scripts=new DefaultMutableTreeNode(new ProjectFolderRow("Scripts"));root.add(scripts);
             Map<String,DefaultMutableTreeNode> projectDirs=new LinkedHashMap<>();projectDirs.put("",root);projectDirs.put("Documents",docs);projectDirs.put("Scripts",scripts);
-            for(String path:projectFolders.get())projectFolder(projectDirs,path);
+            for(String path:projectFolders.get())if(!path.equals("Content")&&!path.startsWith("Content/"))projectFolder(projectDirs,path);
 if(internal.isSelected())root.add(new DefaultMutableTreeNode(".epidemic [service data, read-only]"));
             String filter = search.getText().toLowerCase(Locale.ROOT);
             breadcrumb.setText("Content · "+(snapshot==null?0:snapshot.assets().size())+" shown / "+(snapshot==null?0:snapshot.assetState().totalAssets())+" total · max 1000 filtered; Enter to search");
             Map<String,DefaultMutableTreeNode> folders=new LinkedHashMap<>();
             folders.put("",assets);
+            for(String path:projectFolders.get())if(path.startsWith("Content/"))contentFolder(folders,path.substring(8));
             if (snapshot != null) {
-                for(var file:sourceFiles.get())if(file.toString().toLowerCase(Locale.ROOT).contains(filter)){
+                var registered=new HashSet<String>();for(var asset:snapshot.assets())if(!asset.trashed())registered.add(asset.path().toLowerCase(Locale.ROOT));
+                for(var file:sourceFiles.get())if(file.toString().toLowerCase(Locale.ROOT).contains(filter)&&!registered.contains(java.nio.file.Path.of(snapshot.path()).getParent().relativize(file).toString().replace('\\','/').toLowerCase(Locale.ROOT))){
                     var base=java.nio.file.Path.of(snapshot.path()).getParent();
                     String parent=base.relativize(file.getParent()).toString().replace('\\','/');
-                    projectFolder(projectDirs,parent).add(new DefaultMutableTreeNode(new SourceRow(file)));
+                    (parent.equals("Content")?assets:parent.startsWith("Content/")?contentFolder(folders,parent.substring(8)):projectFolder(projectDirs,parent)).add(new DefaultMutableTreeNode(new SourceRow(file)));
                 }
                 for(Bridge.Document doc:snapshot.documents())if(doc.name().toLowerCase(Locale.ROOT).contains(filter)){
                     int slash=doc.name().lastIndexOf('/');String parent=slash<0?"Documents":"Documents/"+doc.name().substring(0,slash);
@@ -558,9 +560,11 @@ if(internal.isSelected())root.add(new DefaultMutableTreeNode(".epidemic [service
         };
         sourceRefreshers.add(rebuild);
         structure(value -> rebuild.run()); search.addActionListener(event -> {assetCommand.accept("Search:"+search.getText(),0L);rebuild.run();});internal.addActionListener(event->rebuild.run());
+        final Bridge.Selection[] observedSelection={null};
         observe(value->{
             if(value==null){updateAssetActions.run();return;}
-            if(selectedRow.get() instanceof SourceRow){updateAssetActions.run();return;}
+            boolean changed=!Objects.equals(observedSelection[0],value.selection());observedSelection[0]=value.selection();
+            if(!changed&&(selectedRow.get() instanceof SourceRow||selectedRow.get() instanceof FolderRow||selectedRow.get() instanceof ProjectFolderRow)){updateAssetActions.run();return;}
             int selectedIndex=-1;
             for(int i=0;i<listing.size();i++){Object row=listing.get(i);if(row instanceof DocRow doc&&doc.document().id()==value.selection().document() || row instanceof AssetRow asset&&value.selection().kind()==6&&asset.asset().id()==value.selection().element()){selectedIndex=i;break;}}
             if(list.getSelectedIndices().length<=1)list.setSelectedIndex(selectedIndex);
@@ -1136,14 +1140,14 @@ if(internal.isSelected())root.add(new DefaultMutableTreeNode(".epidemic [service
     private ExplorerItem explorerItem(Object row){
         if(row instanceof DocRow doc)return new ExplorerItem("document",doc.document().id(),"Documents/"+doc.document().name());
         if(row instanceof AssetRow asset)return new ExplorerItem("asset",asset.asset().id(),asset.asset().path());
-        if(row instanceof SourceRow source&&snapshot!=null)return new ExplorerItem("source",0,java.nio.file.Path.of(snapshot.path()).getParent().relativize(source.path()).toString().replace('\\','/'));
+        if(row instanceof SourceRow source&&snapshot!=null)return new ExplorerItem(source.path().startsWith(java.nio.file.Path.of(snapshot.path()).getParent().resolve("Scripts"))&&source.path().toString().toLowerCase(Locale.ROOT).endsWith(".cs")?"source":"file",0,java.nio.file.Path.of(snapshot.path()).getParent().relativize(source.path()).toString().replace('\\','/'));
         if(row instanceof FolderRow folder)return new ExplorerItem("folder",0,folder.path().isEmpty()?"Content":"Content/"+folder.path());
         if(row instanceof ProjectFolderRow folder)return new ExplorerItem("folder",0,folder.path());
         return null;
     }
     private String explorerDirectory(Object row){var item=explorerItem(row);if(item==null)return "";if(item.kind().equals("folder"))return item.path();int slash=item.path().lastIndexOf('/');return slash<0?"":item.path().substring(0,slash);}
     private boolean explorerWritable(){return interactive&&snapshot!=null&&snapshot.storage()==2&&!snapshot.playing();}
-    private static boolean explorerEditable(ExplorerItem item){return !item.kind().equals("folder")||item.path().contains("/");}
+    private static boolean explorerEditable(ExplorerItem item){return !item.kind().equals("file")&&(!item.kind().equals("folder")||item.path().contains("/"));}
     private boolean explorerAllowed(String action,List<ExplorerItem> items){return snapshot!=null&&items.stream().allMatch(item->explorerEditable(item)&&(!action.equals("delete")||!item.kind().equals("document")||item.id()!=snapshot.entry())&&(!item.kind().equals("asset")||snapshot.assets().stream().anyMatch(asset->asset.id()==item.id()&&!asset.trashed())));}
     private void explorerEdit(String action,List<ExplorerItem> items,String target){if(explorerWritable())explorerCommand.apply(new ExplorerEdit(generation,snapshot.project(),action,items,target)).exceptionally(error->{SwingUtilities.invokeLater(()->history(error.getMessage(),2));return null;});}
     private void installExplorerKeys(JComponent component,Supplier<List<ExplorerItem>> selected,Supplier<String> folder){

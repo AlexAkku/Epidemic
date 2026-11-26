@@ -35,6 +35,7 @@ final class GraphEditor implements Disposable {
     private CompletableFuture<epidemic.editor.GraphSceneDragCoordinator.GraphHit> referenceHit;
     private boolean referenceAllowed;
     private CompletableFuture<Void> inlineFlush;
+    private CompletableFuture<Bridge.Reply> pendingMutation;
     private final JPanel component = new JPanel(new BorderLayout());
     private JBCefBrowser browser;
     private JBCefJSQuery query;
@@ -160,7 +161,10 @@ final class GraphEditor implements Disposable {
     CompletableFuture<Void> flushLiterals(){
         if(disposed||browser==null||!readiness.isDone()||!component.isShowing())return CompletableFuture.completedFuture(null);
         if(inlineFlush!=null&&!inlineFlush.isDone())return inlineFlush;
-        inlineFlush=new CompletableFuture<>();browser.getCefBrowser().executeJavaScript("window.graphFlushInline?.();",origin,0);return inlineFlush.orTimeout(5,java.util.concurrent.TimeUnit.SECONDS);
+        inlineFlush=new CompletableFuture<>();var completion=inlineFlush;
+        var before=pendingMutation!=null&&!pendingMutation.isDone()?pendingMutation:CompletableFuture.completedFuture(latest.get());
+        before.whenComplete((reply,error)->ApplicationManager.getApplication().invokeLater(()->{if(disposed){completion.completeExceptionally(new java.io.IOException("ui.graph_closed"));return;}if(error!=null){completion.completeExceptionally(error);return;}published=-1;refresh();browser.getCefBrowser().executeJavaScript("window.graphFlushInline?.();",origin,0);}));
+        return completion.orTimeout(5,java.util.concurrent.TimeUnit.SECONDS);
     }
     JComponent component() { return component; }
     void shortcut(String action){if(!disposed&&browser!=null&&!browser.isDisposed())browser.getCefBrowser().executeJavaScript("window.graphAction?.("+JSON.toJson(action)+");",origin,0);}
@@ -191,7 +195,7 @@ final class GraphEditor implements Disposable {
     private void request(String payload) {
         if (Boolean.getBoolean("epidemic.ui.platform.smoke")) LOG.info("Graph query url=" + (browser == null ? "null" : browser.getCefBrowser().getURL()) + " pending=" + pending);
         if (disposed || browser == null || !origin.equals(browser.getCefBrowser().getURL())) return;
-        if(pending&&(inlineFlush==null||inlineFlush.isDone()))return;
+        if(pending&&(inlineFlush==null||inlineFlush.isDone())&&!Boolean.getBoolean("epidemic.ui.platform.smoke"))return;
         try {
             checkJson(payload);
             long now=System.nanoTime();if(now-rateStart>1_000_000_000L){rateStart=now;rateCount=0;}
@@ -199,7 +203,7 @@ final class GraphEditor implements Disposable {
             JsonObject message = JsonParser.parseString(payload).getAsJsonObject();
             if(Boolean.getBoolean("epidemic.ui.platform.smoke"))LOG.info("Graph action="+message.get("action").getAsString());
             if (!nonce.equals(message.get("nonce").getAsString())) throw new IllegalArgumentException("ui.graph_nonce");
-            if(pending&&!"flush-inline".equals(message.get("action").getAsString()))return;
+            if(pending&&!"flush-inline".equals(message.get("action").getAsString())&&!(Boolean.getBoolean("epidemic.ui.platform.smoke")&&"__report".equals(message.get("action").getAsString())))return;
             if ("__ready".equals(message.get("action").getAsString())) {
                 readiness.complete(null); published = -1; runtimeVersion="";refresh(); return;
             }
@@ -257,8 +261,10 @@ final class GraphEditor implements Disposable {
                 args.add(value.getAsString());
             }
             pending = true;
-            commands.execute(key.generation(), revision, operation, args.toArray(String[]::new))
-                .whenComplete((result, error) -> ApplicationManager.getApplication().invokeLater(() -> {
+            var command=commands.execute(key.generation(), revision, operation, args.toArray(String[]::new));
+            // Save itself waits for flushLiterals; only await the preceding native command.
+            if(operation!=6)pendingMutation=command;
+            command.whenComplete((result, error) -> ApplicationManager.getApplication().invokeLater(() -> {
                     pending = false;
                     if (smokeResult != null && !smokeResult.isDone()) {
                         if (error != null) smokeResult.completeExceptionally(error);
@@ -535,6 +541,18 @@ final class GraphEditor implements Disposable {
             .thenCompose(resumed->{if(!resumed.getAsJsonObject("gesture").get("connection").getAsBoolean())throw new IllegalStateException("Add did not resume wire: "+resumed);smokeEscapeKeys();return pause(150);})
             .thenCompose(ignored->smokeCommand("undo")).thenAccept(undone->{var restored=undone.snapshot().graphs().stream().filter(g->g.document()==key.id()).findFirst().orElseThrow();if(restored.nodes().size()!=graph.nodes().size()||!restored.edges().equals(graph.edges()))throw new IllegalStateException("Add/Escape/Undo changed original topology");});
     }
+    private CompletableFuture<Void> smokeInlineRevision(Bridge.GraphNode input,String node){
+        long[] added=new long[2];
+        return smokeDom("const field=[...document.querySelectorAll('[data-node-id]')].find(e=>e.dataset.nodeId==="+node+").querySelector('.node-literals input');field.focus();field.value='2.5';field.dispatchEvent(new Event('input',{bubbles:true}));return {draft:true};")
+            .thenCompose(ignored->smokeCommand("move",Long.toUnsignedString(input.id()),"170","260"))
+            .thenCompose(ignored->smokeCommand("save"))
+            .thenCompose(saved->{var graph=saved.snapshot().graphs().stream().filter(g->g.document()==key.id()).findFirst().orElseThrow();if(!Bridge.inputText(graph.nodes().stream().filter(n->n.id()==input.id()).findFirst().orElseThrow()).equals("2.5"))throw new IllegalStateException("Unrelated move lost inline draft");int index=-1;for(int i=0;i<graph.catalogue().size();i++)if(graph.catalogue().get(i).name().equals("Add"))index=i;if(index<0)throw new IllegalStateException("Add recipe missing");return smokeCommand("create",Integer.toString(index),"800","260");})
+            .thenCompose(created->{var target=created.snapshot().graphs().stream().filter(g->g.document()==key.id()).findFirst().orElseThrow().nodes().getLast();added[0]=target.id();added[1]=target.ports().stream().filter(p->p.direction()==0&&p.kind()==0&&p.defaultValue()!=null).findFirst().orElseThrow().id();String port=JSON.toJson(Long.toUnsignedString(added[1]));return smokeDom("let field;const until=performance.now()+3000;while(!(field=[...document.querySelectorAll('[data-literal-id]')].find(e=>e.dataset.literalId==="+port+"))&&performance.now()<until)await new Promise(r=>setTimeout(r,20));if(!field)throw Error('Add literal field missing');field.focus();field.value='not-a-number';field.dispatchEvent(new Event('input',{bubbles:true}));return {hiddenDraft:true};");})
+            .thenCompose(ignored->smokeCommand("connect",Long.toUnsignedString(input.ports().stream().filter(p->p.direction()==1&&p.kind()==0).findFirst().orElseThrow().id()),Long.toUnsignedString(added[1])))
+            .thenCompose(ignored->smokeCommand("save"))
+            .thenCompose(ignored->smokeCommand("delete",Long.toUnsignedString(added[0])))
+            .thenAccept(ignored->{});
+    }
     CompletableFuture<Void> smokeReviewInteractions(){
         var graph=latest.get().snapshot().graphs().stream().filter(g->g.document()==key.id()).findFirst().orElseThrow();
         var input=graph.nodes().stream().filter(n->graph.catalogue().stream().anyMatch(t->t.type()==n.type()&&t.operation()==0)).findFirst().orElseThrow();
@@ -553,6 +571,7 @@ final class GraphEditor implements Disposable {
             .thenCompose(ignored->pause(200)).thenCompose(ignored->smokeDom("const lock=[...document.querySelectorAll('[data-node-id]')].find(e=>e.dataset.nodeId==="+node+").querySelector('.numeric-lock');if(!lock.getAttribute('aria-label').includes('Auto'))throw Error('Numeric mode did not refresh');return {auto:true};"))
             .thenCompose(ignored->smokeDom("const field=[...document.querySelectorAll('[data-node-id]')].find(e=>e.dataset.nodeId==="+node+").querySelector('.node-literals input');field.focus();field.value='1.2500';field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));field.blur();const deadline=performance.now()+5000;while(window.graphGestureState().busy&&performance.now()<deadline)await new Promise(r=>setTimeout(r,20));return {fraction:true};"))
             .thenCompose(ignored->smokeCommand("save")).thenCompose(saved->{var current=saved.snapshot().graphs().stream().filter(g->g.document()==key.id()).findFirst().orElseThrow().nodes().stream().filter(n->n.id()==input.id()).findFirst().orElseThrow();if(!Bridge.inputText(current).equals("1.25"))throw new IllegalStateException("Inline Auto fraction did not reach native Input");return smokeDom("const node=[...document.querySelectorAll('[data-node-id]')].find(e=>e.dataset.nodeId==="+node+");if(node.querySelector('.node-literals input').value!=='1.25'||!node.querySelector('.numeric-lock').textContent.includes('f64'))throw Error('Auto fraction draft/type did not reconcile');return {canonical:true};");})
+            .thenCompose(ignored->smokeInlineRevision(input,node))
             .thenCompose(ignored->smokeCommand("inputvalue",Long.toUnsignedString(input.id()),"11")).thenCompose(ignored->smokeCommand("save")).thenApply(ignored->null);
     }
     void source(java.util.function.Consumer<String> callback) { browser.getCefBrowser().getSource(callback::accept); }

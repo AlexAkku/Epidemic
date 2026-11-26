@@ -44,3 +44,4 @@ tilemap.editor	Tilemap	dock.center.documents	20	all	false
 material.editor	Material	dock.center.documents	20	all	false
 audio.editor	Audio Mixer	dock.center.documents	20	all	false
 build.editor	Build / Export	dock.center.documents	20	all	false
+ui.hierarchy	UI Hierarchy	dock.left.ui	3	UI	false
