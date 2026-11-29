@@ -1,11 +1,11 @@
 project.explorer	Project Explorer	dock.left.navigation	1	all	true
-scene.hierarchy	Scene Hierarchy	dock.left.navigation	2	all	true
+scene.hierarchy	Scene Hierarchy	dock.left.scene	2	all	false
 game.view	Game	dock.center.documents	1	all	true
 scene.editor	Scene	dock.center.documents	2	all	true
 graph.editor	Graph	dock.center.documents	3	all	true
 code.space	Code Space	dock.center.documents	4	all	true
 inspector	Inspector	dock.center.right.primary	1	Scene	true
-prefab.editor	Prefab Editor	dock.center.right.primary	2	Scene	true
+prefab.editor	Prefab Editor	dock.center.right.primary	2	Prefab	true
 scene.tools	Scene Tools	dock.center.right.primary	3	Scene	true
 scene.systems	Scene Systems	dock.center.right.secondary	1	Scene	true
 scene.layers	Scene Layers	dock.center.right.secondary	2	Scene	true

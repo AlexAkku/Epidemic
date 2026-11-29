@@ -48,6 +48,7 @@ public final class Catalog {
         try { panel(id); return true; } catch (IllegalArgumentException missing) { return false; }
     }
     public static String context(String id) {
+        if (id.startsWith("prefab.canvas")) return "Prefab";
         if (id.startsWith("graph.editor")) return "Graph";
         if (id.startsWith("game.view")) return "Game";
         if (id.startsWith("code.space")) return "Code";

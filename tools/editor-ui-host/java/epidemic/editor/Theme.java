@@ -35,6 +35,24 @@ public final class Theme {
             @Override public Dimension getMinimumSize(){return new Dimension(0,getPreferredSize().height);}
         };
     }
+    /** Native form section. Collapse state belongs to the view, never the authoring DTO. */
+    public static JPanel section(String title,JComponent body,boolean expanded,java.util.function.Consumer<Boolean> changed){
+        var group=new JPanel(new BorderLayout()){
+            @Override public Dimension getMaximumSize(){return new Dimension(Integer.MAX_VALUE,getPreferredSize().height);}
+        };
+        group.setAlignmentX(Component.LEFT_ALIGNMENT);
+        var header=new JToggleButton(title,expanded);header.setHorizontalAlignment(SwingConstants.LEADING);
+        header.setName("section."+title);header.setBorder(BorderFactory.createEmptyBorder(6,8,6,8));
+        var content=new JPanel(new BorderLayout());content.add(body);
+        Runnable update=()->{boolean open=header.isSelected();header.setIcon(UIManager.getIcon(open?"Tree.expandedIcon":"Tree.collapsedIcon"));content.setVisible(open);group.revalidate();};
+        header.addActionListener(event->{update.run();changed.accept(header.isSelected());});
+        group.add(header,BorderLayout.NORTH);group.add(content);update.run();return group;
+    }
+    public static JScrollPane inspectorScroll(JComponent body){
+        var scroll=new JScrollPane(body,JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.getVerticalScrollBar().setUnitIncrement(32);scroll.getVerticalScrollBar().setBlockIncrement(160);
+        return scroll;
+    }
     public static JPanel island(LayoutManager layout) {
         JPanel panel = new JPanel(layout) {
             @Override protected void paintComponent(Graphics graphics) {

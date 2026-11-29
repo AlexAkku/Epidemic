@@ -60,3 +60,16 @@ The complete field lists in Roadmap §§7,10,11 remain the acceptance checklist.
 | blocked / incomplete | Complete F parity/P03-P04 in the new UI, classified historical analyzer findings, clean-machine deployment and full transitive-license review. Owner visual U acceptance and standalone product smoke pass. See QA for current post-L0 test counts. |
 
 Shell reachability is not feature parity. See UI_QA_MATRIX.md for PASS/PARTIAL boundaries and exact artifacts.
+
+
+## Уточнение owner review F-III.1 — 29 ноября 2026
+
+| Capability | Реальное подключение | Оставшееся |
+|---|---|---|
+| ui.palette / ui.inspector | Typed Widget fields, retained resource pickers, categories; Flow owns Screen/Transition palette | Ручная приёмка по FIII1_MANUAL_QA |
+| scene.tools | Native selection scalar fields/history/components/resources, collapsible categories | Ручная приёмка; корень Scene не имеет фиктивных полей |
+| prefab.inspector | Existing native fields/overrides + collapsible groups/scroll; отдельный Prefab context | Ручная приёмка изменений presentation |
+| code.properties | Read-only active C# source metadata и managed build/type count | LSP symbol properties и декларативное редактирование из панели **не реализованы**, backlog; компонентные значения редактируются в Scene/Prefab |
+| graph.activation-order | Независимые activation не обещают общий barrier; sequential damage принят владельцем | Atomic AoE batch и runtime checkpoint/replay потребуют отдельной реализации; FIII_DATA_ADR |
+
+Старые F2/F4 подписи gallery не являются доказательством подключения этих панелей. Текущий статус берётся из этой строки и FIII1_REPORT.

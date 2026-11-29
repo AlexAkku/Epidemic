@@ -218,7 +218,7 @@ public final class UiPanels {
             var view=new RuntimeLogView(base.equals("problems"),link->runtimeNavigation.accept(link));
             for(var frame:runtimeHistory)view.refresh(frame,snapshot);view.refresh(runtime,snapshot);for(var row:logHistory)view.replay(row);runtimeLogs.add(view);runtimeReaders.add(frame->view.refresh(frame,snapshot));return view;
         }
-        if (base.equals("type.registry") || base.equals("inspector") || base.equals("prefab.editor") || base.equals("graph.inspector")) {
+        if (base.equals("type.registry") || base.equals("scene.tools") || base.equals("inspector") || base.equals("prefab.editor") || base.equals("graph.inspector")) {
             JPanel panel = Theme.island(new BorderLayout(6, 6));
             JTextArea summary = new JTextArea(5, 20); summary.setEditable(false); summary.setLineWrap(true); summary.setWrapStyleWord(true);
             summary.setFont(UIManager.getFont("Label.font"));
@@ -241,7 +241,7 @@ public final class UiPanels {
             JPanel fields=new JPanel(new BorderLayout());Map<String,JComponent> forms=new HashMap<>();
             observe(value->{
                 String schema=base.equals("prefab.editor")?"owners.prefab-definition":base.equals("graph.inspector")?"graph.inspector":base.equals("type.registry")?"code.types":"owners.project";
-                if(base.equals("inspector")&&value!=null&&value.selection().document()!=0){
+                if((base.equals("inspector")||base.equals("scene.tools"))&&value!=null&&value.selection().document()!=0){
                     schema=switch(value.selection().kind()){
                         case 1->"owners.entity";case 2,5->"owners.prefab-definition";case 3,4->"graph.inspector";
                         default->value.documents().stream().filter(d->d.id()==value.selection().document()).findFirst().map(d->switch(d.kind()){case 0->"owners.scene";case 1->"owners.prefab-definition";default->"graph.inspector";}).orElse("owners.project");
@@ -256,7 +256,7 @@ public final class UiPanels {
                 inspectors.add(inspector);observe(value->inspector.refresh(generation,value,interactive));panel.add(inspector);
                 JPanel actions=new JPanel();
                 actions.setLayout(new BoxLayout(actions,BoxLayout.Y_AXIS));
-                actions.add(componentActions());actions.add(resourceActions());
+                var components=componentActions();var resources=resourceActions();var componentSection=Theme.section("Components",components,true,open->{});var resourceSection=Theme.section("Resources / Prefab",resources,true,open->{});actions.add(componentSection);actions.add(resourceSection);observe(value->{componentSection.setVisible(components.isVisible());resourceSection.setVisible(resources.isVisible());});
                 panel.add(actions,BorderLayout.SOUTH);
             }else panel.add(fields);
             return panel;

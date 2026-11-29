@@ -151,7 +151,7 @@ public final class PlatformSession implements Disposable {
                 VirtualFile file=event.getNewFile();String id=file==null?null:file.getUserData(PanelEditorProvider.PANEL);
                 if(file!=null&&file.getUserData(ScriptWorkspace.OWNER)!=null){selectedPanel="code.space";context("Code");}
                 if(id!=null&&!Objects.equals(file,event.getOldFile())){
-                    selectedPanel=id;context(Catalog.context(id));selectDocument(file);refreshUiTools();if(event.getNewEditor() instanceof PanelEditorProvider.Editor editor){var ui=uiViews.get(editor.view);if(ui!=null)ui.activate();}
+                    selectedPanel=id;context(Catalog.context(id));selectDocument(file);refreshUiTools();edt(PlatformSession.this::refreshUiTools);if(event.getNewEditor() instanceof PanelEditorProvider.Editor editor){var ui=uiViews.get(editor.view);if(ui!=null)ui.activate();}
                 }
             }
         });
@@ -481,7 +481,7 @@ public final class PlatformSession implements Disposable {
             primary=group("Epidemic Inspector",ToolWindowAnchor.RIGHT,false);
             secondary=group("Epidemic Context",ToolWindowAnchor.RIGHT,true);
             bottom=group("Epidemic Output",ToolWindowAnchor.BOTTOM,false);
-            add("project.explorer",navigation);add("scene.hierarchy",navigation);navigation.getContentManager().setSelectedContent(contents.get("project.explorer"));var uiHierarchy=group("UI Hierarchy",ToolWindowAnchor.LEFT,false);add("ui.hierarchy",uiHierarchy);uiHierarchy.hide(null);
+            add("project.explorer",navigation);var sceneHierarchy=group("Scene Hierarchy",ToolWindowAnchor.LEFT,false);add("scene.hierarchy",sceneHierarchy);sceneHierarchy.hide(null);navigation.getContentManager().setSelectedContent(contents.get("project.explorer"));var uiHierarchy=group("UI Hierarchy",ToolWindowAnchor.LEFT,false);add("ui.hierarchy",uiHierarchy);uiHierarchy.hide(null);
             installActions();
         }
         boolean initialDocuments=documents.isEmpty();
@@ -508,7 +508,7 @@ public final class PlatformSession implements Disposable {
     }
     private void add(String id,ToolWindow window){
         Content content=contents.get(id);
-        if(content==null||com.intellij.openapi.util.Disposer.isDisposed(content)){content=ContentFactory.getInstance().createContent(tools.view(id),catalog.panel(id).label(),true);contents.put(id,content);content.setCloseable(true);}
+        if(content==null||com.intellij.openapi.util.Disposer.isDisposed(content)){content=ContentFactory.getInstance().createContent(id.equals("code.properties")?scripts.properties():tools.view(id),catalog.panel(id).label(),true);contents.put(id,content);content.setCloseable(true);}
         if(saveAction!=null)registerWorkspaceShortcuts(content.getComponent());
         if(content.getManager()!=window.getContentManager()){
             if(content.getManager()!=null)content.getManager().removeContent(content,false);
@@ -551,7 +551,7 @@ public final class PlatformSession implements Disposable {
             VirtualFile file=documents.get(id);
             if(file==null){LightVirtualFile created=new LightVirtualFile(document==null?panel.label():document.name(),"");created.putUserData(PanelEditorProvider.PANEL,id);created.putUserData(PanelEditorProvider.DOCUMENT,identity);created.putUserData(PanelEditorProvider.OWNER,this);documents.put(id,created);file=created;}
             FileEditorManager manager=FileEditorManager.getInstance(project);manager.openFile(file,true);manager.setSelectedEditor(file,"epidemic.platform.panel");selectedPanel=id;context(Catalog.context(id));
-            selectDocument(file);
+            selectDocument(file);refreshUiTools();edt(PlatformSession.this::refreshUiTools);
         }else{
             ToolWindow target=groups.get(targets.get(id));
             if(target==null)target=panel.anchor().equals("dock.left.navigation")?navigation:panel.anchor().equals("dock.bottom.global")?bottom:panel.anchor().equals("dock.center.right.secondary")?secondary:primary;
@@ -582,9 +582,11 @@ public final class PlatformSession implements Disposable {
         refreshDocument(view);refreshDocumentCommands();return view;
     }
     private JComponent uiTool(String id){
+        // FileEditor creation precedes its registration in FileEditorManager. Resolve
+        // by the active file identity as well as the Editor instance on that first turn.
         var manager=FileEditorManager.getInstance(project);var selected=manager.getSelectedEditor();
         epidemic.editor.GameUiDesigner active=selected instanceof PanelEditorProvider.Editor editor?uiViews.get(editor.view):null;
-        if(active==null){var file=documents.get(selectedPanel);if(file!=null){var editor=manager.getSelectedEditor(file);if(editor instanceof PanelEditorProvider.Editor panel)active=uiViews.get(panel.view);}}
+        if(active==null){var file=documents.get(selectedPanel);active=uiViews.entrySet().stream().filter(e->e.getKey().file()==file).map(Map.Entry::getValue).findFirst().orElse(null);}
         if(active==null)return null;
         return id.equals("ui.palette")?active.palette():id.equals("ui.hierarchy")?active.hierarchy():active.inspector();
     }
@@ -1320,11 +1322,13 @@ public final class PlatformSession implements Disposable {
         require(outputContents.removeContent(closedProblems,true)&&debugger.getManager()==outputContents&&outputContents.getSelectedContent()==debugger,"Closing Problems removed Debugger/Output");
         add("problems",bottom);require(contents.get("problems")!=closedProblems&&contents.get("problems").getManager()==outputContents,"Closed Problems could not reopen");
         record("PASS review Problems closes independently, Debugger retained, Problems reopens with a fresh content lifetime");
-        require(navigation.getContentManager().getContentCount()==2,"Navigation tabs not grouped");
+        require(navigation.getContentManager().getContentCount()==1&&contents.get("scene.hierarchy").getManager()==groups.get("Scene Hierarchy").getContentManager(),"Scene Hierarchy must be a separate left tool window");
+        require(!java.util.Arrays.asList(primary.getContentManager().getContents()).contains(contents.get("prefab.editor")),"Prefab Editor leaked into Scene context");
+        add("prefab.editor",primary);
         require(contents.get("prefab.editor").getManager()==primary.getContentManager()&&primary.getAnchor()==ToolWindowAnchor.RIGHT,"Prefab not on right");
         require(FileEditorManager.getInstance(project).getOpenFiles().length==4,"Missing four Platform documents");
         NativeViewport nativeView=viewport();require(nativeView!=null&&nativeView.submittedFrames()>1,"No native viewport in IntelliJ editor");
-        long main=nativeView.rootWindow();capture("ui-platform-scene");record("PASS Platform 4 documents/2 navigation tabs/right Prefab/native viewport HWND="+main+" launcher-to-project-ms="+(System.nanoTime()-started)/1e6);
+        long main=nativeView.rootWindow();capture("ui-platform-scene");record("PASS Platform 4 documents/separate left hierarchy/right tool windows/native viewport HWND="+main+" launcher-to-project-ms="+(System.nanoTime()-started)/1e6);
         primary.setType(ToolWindowType.WINDOWED,()->primary.show(()->later(700,()->{
             Window detached=SwingUtilities.getWindowAncestor(primary.getContentManager().getComponent());long root=NativeViewport.windowHandle(detached);require(root!=0&&root!=main,"IntelliJ Window mode has no distinct HWND");
             Content active=primary.getContentManager().getSelectedContent();require(active!=null,"Floating Inspector has no selected content");
@@ -2021,14 +2025,43 @@ public final class PlatformSession implements Disposable {
             waitFor(()->ready()&&uiViews.values().stream().anyMatch(ui->ui.identity().id()==document.id()&&named(ui.palette(),"ui.palette.add")!=null)&&bridge.latest().ui().document()==document.id(),0,()->{
                 var ui=uiViews.values().stream().filter(view->view.identity().id()==document.id()).findFirst().orElseThrow();
                 bridge.call(9,"0",Long.toUnsignedString(menu.id()),"0").whenComplete((stale,selectError)->edt(()->{
-                    if(selectError!=null){failure(selectError);return;}refreshUiTools();require(uiTool("ui.palette")==ui.palette(),"Palette followed stale global selection instead of active FileEditor");((JButton)named(ui.palette(),"ui.palette.add")).doClick();
+                    if(selectError!=null){failure(selectError);return;}require(ui.palette().getParent()!=null,"New UI palette not mounted");require(uiTool("ui.palette")==ui.palette(),"Palette followed stale global selection instead of active FileEditor");smokeUiPalette(ui,()->{((JButton)named(ui.palette(),"ui.palette.add")).doClick();
                     waitFor(()->ready()&&bridge.latest().ui().document()==document.id()&&smokeUiModel(bridge.latest().ui().model()).widgets().size()==2,0,()->{
                         require(uiTool("ui.inspector")==ui.inspector(),"Inspector owner mismatch");open("ui.hierarchy");require(uiTool("ui.hierarchy")==ui.hierarchy(),"Hierarchy owner mismatch");
-                        saveProject().whenComplete((saved,saveError)->edt(()->{if(saveError!=null){failure(saveError);return;}groups.get("UI Hierarchy").hide(null);FileEditorManager.getInstance(project).closeFile(documents.get("ui.canvas:"+Long.toUnsignedString(document.id())));record("PASS manually created UI Palette/Inspector/Hierarchy target active document despite stale native selection; Add and Save");next.run();}));
-                    });
+                        smokeUiInspector(ui,()->saveProject().whenComplete((saved,saveError)->edt(()->{if(saveError!=null){failure(saveError);return;}groups.get("UI Hierarchy").hide(null);FileEditorManager.getInstance(project).closeFile(documents.get("ui.canvas:"+Long.toUnsignedString(document.id())));record("PASS manually created UI Palette/Inspector/Hierarchy target active document despite stale native selection; Add and Save");smokeFlowPalette(next);})));
+                    });});
                 }));
             });
         }));
+    }
+    private void smokeFlowPalette(Runnable next){
+        var flow=snapshot.documents().stream().filter(d->d.kind()==4).findFirst().orElseThrow();openDocument(flow);
+        waitFor(()->ready()&&uiTool("ui.palette")!=null&&named(uiTool("ui.palette"),"ui.flow.add-screen")!=null,0,()->{
+            require(named(uiTool("ui.palette"),"ui.flow.add-transition")!=null&&named(uiTool("ui.palette"),"ui.palette.tree")==null,"Flow palette still offers document widgets");
+            FileEditorManager.getInstance(project).closeFile(documents.get("ui.flow:"+Long.toUnsignedString(flow.id())));record("PASS UI Flow palette owns Screen/Transition creation; document widgets absent");next.run();
+        });
+    }
+    private void smokeUiInspector(epidemic.editor.GameUiDesigner ui,Runnable next){
+        var fonts=(JComboBox<?>)named(ui.inspector(),"ui.choice.Font (TTF / OTF)");require(fonts!=null&&fonts.getItemCount()>1,"Button font picker missing");
+        var font=(Bridge.Asset)fonts.getItemAt(1);fonts.setSelectedIndex(1);
+        waitFor(()->ready()&&smokeUiModel(bridge.latest().ui().model()).widgets().getLast().get("font").equals(Long.toUnsignedString(font.id())),0,()->{
+            var current=(JComboBox<?>)named(ui.inspector(),"ui.choice.Font (TTF / OTF)");require(current.getSelectedItem() instanceof Bridge.Asset asset&&asset.id()==font.id(),"Font picker reset to Choose");
+            var images=(JComboBox<?>)named(ui.inspector(),"ui.choice.Image");require(images!=null&&images.getItemCount()>1,"Button image picker missing");var image=(Bridge.Asset)images.getItemAt(1);images.setSelectedIndex(1);
+            waitFor(()->ready()&&smokeUiModel(bridge.latest().ui().model()).widgets().getLast().get("image").equals(Long.toUnsignedString(image.id())),0,()->{
+                var chosen=(JComboBox<?>)named(ui.inspector(),"ui.choice.Image");require(chosen.getSelectedItem() instanceof Bridge.Asset asset&&asset.id()==image.id(),"Image picker reset to Choose");
+                var tree=(JTree)named(ui.hierarchy(),"ui.hierarchy");var root=(javax.swing.tree.DefaultMutableTreeNode)tree.getModel().getRoot();var canvas=(javax.swing.tree.DefaultMutableTreeNode)root.getFirstChild();var button=(javax.swing.tree.DefaultMutableTreeNode)canvas.getLastChild();
+                tree.setSelectionPath(new javax.swing.tree.TreePath(canvas.getPath()));require(named(ui.inspector(),"ui.choice.Font (TTF / OTF)")==null&&named(ui.inspector(),"ui.field.text")==null&&named(ui.inspector(),"ui.choice.OnClick / OnChange")==null,"Canvas exposes Button fields");
+                tree.setSelectionPath(new javax.swing.tree.TreePath(button.getPath()));var fold=(JToggleButton)named(ui.inspector(),"section.Layout / anchors");fold.doClick();tree.setSelectionPath(new javax.swing.tree.TreePath(canvas.getPath()));tree.setSelectionPath(new javax.swing.tree.TreePath(button.getPath()));require(!((JToggleButton)named(ui.inspector(),"section.Layout / anchors")).isSelected(),"Collapsed section state lost");((JToggleButton)named(ui.inspector(),"section.Layout / anchors")).doClick();
+                record("PASS typed UI Inspector: Canvas/controls differ; native Font/Image pickers retain assignments; section collapse survives selection");next.run();
+            });
+        });
+    }
+    private void smokeUiPalette(epidemic.editor.GameUiDesigner ui,Runnable next){
+        open("ui.palette");var tree=(JTree)named(ui.palette(),"ui.palette.tree");require(tree!=null,"UI Document palette tree missing");
+        long revision=snapshot.revision();var root=(javax.swing.tree.DefaultMutableTreeNode)tree.getModel().getRoot();
+        for(int index=0;index<root.getChildCount();index++){var category=(javax.swing.tree.DefaultMutableTreeNode)root.getChildAt(index);var path=new javax.swing.tree.TreePath(category.getPath());tree.setSelectionPath(path);var bounds=tree.getPathBounds(path);require(bounds!=null,"Palette category not visible");tree.dispatchEvent(new MouseEvent(tree,MouseEvent.MOUSE_CLICKED,System.currentTimeMillis(),0,bounds.x+8,bounds.y+bounds.height/2,2,false,MouseEvent.BUTTON1));}
+        require(!((JButton)named(ui.palette(),"ui.palette.add")).isEnabled(),"Category enabled Add Widget");
+        later(250,()->{require(snapshot.revision()==revision,"Palette category double-click created a widget");for(var nodes=root.depthFirstEnumeration();nodes.hasMoreElements();){var node=(javax.swing.tree.DefaultMutableTreeNode)nodes.nextElement();if(node.getUserObject() instanceof Integer kind&&kind==4){tree.setSelectionPath(new javax.swing.tree.TreePath(node.getPath()));break;}}next.run();});
     }
     private static epidemic.editor.GameUiModel.Document smokeUiModel(String encoded){try{return epidemic.editor.GameUiModel.document(encoded);}catch(IOException error){throw new UncheckedIOException(error);}}
     private void smokeUiDraftDelete(epidemic.editor.GameUiDesigner ui,Runnable next){

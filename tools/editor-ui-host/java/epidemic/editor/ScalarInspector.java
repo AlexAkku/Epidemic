@@ -14,6 +14,8 @@ public final class ScalarInspector extends JPanel {
     private final Function<Edit,CompletableFuture<Bridge.Reply>> commit;
     private final Function<Edit,CompletableFuture<Bridge.Reply>> revert;
     private final JPanel body=new FieldList();
+    private JPanel fieldHost=body;
+    private final Set<String> collapsed=new HashSet<>();
     private final Map<String,Row> rows=new LinkedHashMap<>();
     private Bridge.Snapshot snapshot;
     private long generation;
@@ -21,7 +23,7 @@ public final class ScalarInspector extends JPanel {
     private List<String> keys=List.of();
     private static final class FieldList extends JPanel implements Scrollable {
         public Dimension getPreferredScrollableViewportSize(){return getPreferredSize();}
-        public int getScrollableUnitIncrement(Rectangle visible,int orientation,int direction){return 20;}
+        public int getScrollableUnitIncrement(Rectangle visible,int orientation,int direction){return 32;}
         public int getScrollableBlockIncrement(Rectangle visible,int orientation,int direction){return Math.max(20,visible.height-20);}
         public boolean getScrollableTracksViewportWidth(){return true;}
         public boolean getScrollableTracksViewportHeight(){return false;}
@@ -76,14 +78,14 @@ public final class ScalarInspector extends JPanel {
             note.add(origin,BorderLayout.NORTH);note.add(error,BorderLayout.SOUTH);
             box.add(note,BorderLayout.SOUTH);
             box.setBorder(BorderFactory.createEmptyBorder(4,0,4,0));
-            body.add(box);
+            fieldHost.add(box);
         }
     }
     public ScalarInspector(Function<Edit,CompletableFuture<Bridge.Reply>> commit){
         this(commit,null);
     }
     public ScalarInspector(Function<Edit,CompletableFuture<Bridge.Reply>> commit,Function<Edit,CompletableFuture<Bridge.Reply>> revert){
-        super(new BorderLayout());this.commit=commit;this.revert=revert;body.setLayout(new BoxLayout(body,BoxLayout.Y_AXIS));add(new JScrollPane(body,JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,JScrollPane.HORIZONTAL_SCROLLBAR_NEVER));
+        super(new BorderLayout());this.commit=commit;this.revert=revert;body.setLayout(new BoxLayout(body,BoxLayout.Y_AXIS));add(Theme.inspectorScroll(body));
     }
     private Edit token(String key,String value){return new Edit(generation,snapshot.revision(),snapshot.selectionRevision(),key,value);}
     public void refresh(long currentGeneration,Bridge.Snapshot value,boolean interactive){
@@ -94,7 +96,11 @@ public final class ScalarInspector extends JPanel {
         try{
             if(reset||!keys.equals(next)){
                 rows.values().forEach(r->r.active=false);rows.clear();body.removeAll();keys=next;
-                if(value!=null)for(var field:value.fields())rows.put(field.key(),new Row(field));
+                if(value!=null){var groups=new LinkedHashMap<String,JPanel>();for(var field:value.fields()){
+                    int slash=field.name().lastIndexOf(" / ");String category=slash<0?"Properties":field.name().substring(0,slash);
+                    fieldHost=groups.get(category);if(fieldHost==null){fieldHost=new JPanel();fieldHost.setLayout(new BoxLayout(fieldHost,BoxLayout.Y_AXIS));groups.put(category,fieldHost);body.add(Theme.section(category,fieldHost,!collapsed.contains(category),open->{if(open)collapsed.remove(category);else collapsed.add(category);}));}
+                    rows.put(field.key(),new Row(field));
+                }}
                 if(rows.isEmpty())body.add(new JLabel("No scalar fields for this selection"));
                 body.revalidate();body.repaint();
             }

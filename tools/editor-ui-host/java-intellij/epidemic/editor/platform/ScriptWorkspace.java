@@ -92,6 +92,21 @@ public final class ScriptWorkspace implements AutoCloseable {
         var split=new JSplitPane(JSplitPane.VERTICAL_SPLIT,new JScrollPane(list),new JScrollPane(errors));split.setResizeWeight(.75);panel.add(split);refresh();return panel;
     }
     void releasePanel(java.awt.Component component){if(component instanceof JComponent panel&&panel.getClientProperty("epidemic.script.release") instanceof Runnable release){panel.putClientProperty("epidemic.script.release",null);release.run();}if(component instanceof java.awt.Container container)for(var child:container.getComponents())releasePanel(child);}
+    JComponent properties(){
+        var panel=new JPanel();panel.setLayout(new BoxLayout(panel,BoxLayout.Y_AXIS));
+        var source=new JTextArea();source.setEditable(false);source.setLineWrap(true);source.setWrapStyleWord(true);source.setName("code.properties.source");
+        var compilation=new JTextArea();compilation.setEditable(false);compilation.setLineWrap(true);compilation.setWrapStyleWord(true);
+        panel.add(epidemic.editor.Theme.section("Source file",source,true,open->{}));
+        panel.add(epidemic.editor.Theme.section("Managed build",compilation,true,open->{}));
+        Runnable update=()->{var editor=FileEditorManager.getInstance(project).getSelectedTextEditor();var file=editor==null?null:FileDocumentManager.getInstance().getFile(editor.getDocument());Source active=sources.get(file);
+            String text=active==null?"Open a C# source file in Code Space.\nSource metadata is read-only; edit the code in its document.":"File: "+active.path().getFileName()+"\nPath: "+active.path()+"\nEncoding: UTF-8\nLength: "+active.document().getTextLength()+" UTF-16 units\nState: "+(FileDocumentManager.getInstance().isDocumentUnsaved(active.document())?"Modified":"Saved");
+            if(!source.getText().equals(text))source.setText(text);
+            var current=snapshot.get();String state="Build: "+(building?"Running":rebuildRequired?"Rebuild required":"Current")+"\n"+status+"\nProject registered component types: "+(current==null?0:current.componentTypes().size())+"\nComponent values are edited in Prefab / Scene Inspector. LSP symbol properties are not implemented.";
+            if(!compilation.getText().equals(state))compilation.setText(state);
+        };
+        var timer=new javax.swing.Timer(500,event->{if(closed){((javax.swing.Timer)event.getSource()).stop();return;}update.run();});
+        panel.addHierarchyListener(event->{if((event.getChangeFlags()&java.awt.event.HierarchyEvent.SHOWING_CHANGED)!=0){if(panel.isShowing()){update.run();timer.start();}else timer.stop();}});update.run();return epidemic.editor.Theme.inspectorScroll(panel);
+    }
     Object editorToken(VirtualFile file){return sources.get(file);}
     void editorReleased(VirtualFile file,Object token){ui(()->{var source=sources.get(file);if(source!=token)return;if(FileEditorManager.getInstance(project).getAllEditors(file).length==0&&source!=null&&!FileDocumentManager.getInstance().isDocumentUnsaved(source.document())){sources.remove(file);file.putUserData(OWNER,null);}});}
     private static Inventory inventory(Path base)throws IOException{
@@ -393,6 +408,7 @@ public final class ScriptWorkspace implements AutoCloseable {
         int editorsBefore=com.intellij.openapi.editor.EditorFactory.getInstance().getAllEditors().length;
         Path directory=root.get().resolve("Scripts");Files.createDirectories(directory);Path path=directory.resolve("Проверка.cs");Files.writeString(path,template("Проверка"));openBuiltIn(path,1);
         VirtualFile file=LocalFileSystem.getInstance().findFileByNioFile(path);Source source=sources.get(file);if(source==null||Arrays.stream(FileEditorManager.getInstance(project).getEditors(file)).noneMatch(e->e instanceof ScriptEditorProvider.SourceEditor))throw new IllegalStateException("Not a Platform C# Editor");
+        var properties=properties();var pendingProperties=new ArrayDeque<java.awt.Component>();pendingProperties.add(properties);boolean propertiesFound=false;while(!pendingProperties.isEmpty()){var component=pendingProperties.removeFirst();if(component instanceof JTextArea area&&"code.properties.source".equals(area.getName())){propertiesFound=area.getText().contains("Проверка.cs")&&area.getText().contains("UTF-8")&&!area.isEditable();}if(component instanceof java.awt.Container container)pendingProperties.addAll(Arrays.asList(container.getComponents()));}if(!propertiesFound)throw new IllegalStateException("Code Properties does not describe active source");
         Document document=source.document();WriteCommandAction.runWriteCommandAction(project,()->document.insertString(document.getTextLength(),"// кириллица\n"));saveAll();if(!Files.readString(path).contains("кириллица"))throw new IllegalStateException("Source Save failed");source=sources.get(file);byte[] saved=Files.readAllBytes(path);
         WriteCommandAction.runWriteCommandAction(project,()->document.insertString(document.getTextLength(),"// dirty\n"));Files.writeString(path,"// external change\n");if(safeToSave(document))throw new IllegalStateException("Auto-save guard missed conflict");try{saveAll();throw new IllegalStateException("Conflict overwritten");}catch(IOException expected){if(!expected.getMessage().contains("External change"))throw expected;}
         if(!Files.readString(path).equals("// external change\n")||!document.getText().contains("// dirty"))throw new IllegalStateException("Conflict lost source data");reload(source);if(!document.getText().contains("external change"))throw new IllegalStateException("Explicit reload failed");Files.write(path,saved);reload(sources.get(file));FileEditorManager.getInstance(project).closeFile(file);sources.remove(file);openBuiltIn(path,1);FileEditorManager.getInstance(project).closeFile(file);sources.remove(file);Files.delete(path);

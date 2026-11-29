@@ -25,10 +25,13 @@ public final class UiTests {
     }
     static void presentation() throws Exception {
         Catalog catalog = new Catalog();
+        javax.swing.SwingUtilities.invokeAndWait(()->{var body=new javax.swing.JPanel();var section=Theme.section("Test",body,true,open->{});var toggle=(javax.swing.JToggleButton)((java.awt.BorderLayout)section.getLayout()).getLayoutComponent(java.awt.BorderLayout.NORTH);toggle.doClick();body.setVisible(false);body.setVisible(true);require(!((java.awt.BorderLayout)section.getLayout()).getLayoutComponent(java.awt.BorderLayout.CENTER).isVisible(),"Dynamic content reopened a collapsed section");});
         require(catalog.panels().size() == 47, "Panel coverage changed");
         require(catalog.schemas().size() == 77 && catalog.schemas().stream().mapToInt(s -> s.fields().size()).sum() == 570, "Field coverage changed");
         require(catalog.panel("ui.hierarchy").anchor().equals("dock.left.ui")&&!catalog.panel("ui.hierarchy").initial(),"UI hierarchy must have a separate collapsed left tool window");
         require(catalog.panel("prefab.editor").anchor().equals("dock.center.right.primary"), "Prefab must be on right");
+        require(catalog.panel("scene.hierarchy").anchor().equals("dock.left.scene")&&!catalog.panel("scene.hierarchy").initial(),"Scene hierarchy must be a collapsed left tool window");
+        require(Catalog.context("prefab.canvas:1").equals("Prefab")&&catalog.panel("prefab.editor").context().equals("Prefab"),"Prefab context must be distinct from Scene");
         require(catalog.panel("project.explorer").order() == 1 && catalog.panel("scene.hierarchy").order() == 2, "Left tab order");
         require(!catalog.contains("scene.editor:0") && !catalog.contains("scene.editor:wrong"), "Invalid typed document ID accepted");
         FeatureRegistry registry = new FeatureRegistry(); boolean[] executed = {false};
