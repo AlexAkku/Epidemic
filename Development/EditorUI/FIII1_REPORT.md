@@ -20,6 +20,17 @@
 - Visual сохранён, редактор штатно закрыт, запущен новым процессом. Visual показывает полупрозрачное изображение без dirty, Remaining — исходную позицию кнопки без отброшенной правки. Изоляция двух dirty UI Document и сохранение результата **CU PASS**.
 - Region/Nine Slice, reusable combined workflow и прочие оставшиеся части не затронуты. Их статусы не изменены.
 
+## Завершённый блок B2 — runtime HUD/Inspector и новый процесс
+
+База `e2e8d48`, тот же образ и QA-копия, новый процесс после B1. **CU PASS** для описанных подчастей, код не менялся.
+
+- Назначен и сохранён штатный UI/GameFlow. Play → MainMenu: session 1, native tick 0, Player Health=100. «Начать» открывает HUD и запускает native время.
+- Одно «Получить урон · 7»: HUD, подпись Player и Runtime Inspector points показывают 93. Перед следующим точным начислением HUD и Inspector currency показывают 35; один «Получить 25» даёт 60 в обоих представлениях. Ранний отдельный клик во время боя не используется для доказательства ровно +25: параллельно поступали native награды за врагов.
+- Pause открывает modal overlay и фиксирует tick 1401. «Продолжить» возвращает HUD и Running. После последующей Pause tick 3396, Stop завершает session, entities=0. Таким образом новый процесс прошёл MainMenu→HUD→Pause→Resume→Stop.
+- Покупка при currency=60 уменьшила его до 35; повторная покупка спустя более 600 ticks показала красный отказ и оставила 35. Точная причина blocked-space и отсутствие лишнего созданного Entity отдельно не доказаны: количество transient projectiles менялось. Этот остаток пункта 15 не объявлен полным PASS.
+- Следующий Play: session 2, tick 0, Inspector points=100/currency=0. Предыдущие runtime 93/35 не перенесены. Stop снова даёт entities=0. Прямая authoring isolation остаётся дополнительно покрыта native тестом предыдущего батча.
+- Partial breakpoint, физический blur с удерживаемой клавишей и остальные NOT RUN не затронуты.
+
 ## Проверки кода
 
 - Standalone Release / полный SDK smoke: **PASS, 291.13 s**, образ `8b25f28a5c77487bb3816bb25490185f`. Включает регрессии focused invalid Save/Escape, inherited native Font/Image, верхние Play/Stop во время Loading; GPU pixels, Fit и Flow no-dirty. Также 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned CEF после завершения.
@@ -41,12 +52,12 @@
 - **11 CU PASS по подчастям:** invalid width блокирует Save; Cancel сохраняет вкладку/draft. Discard Document откатил перемещение только проверяемого UI Document; reopen вернул исходное положение. Другая попытка закрытия → Save All сохранила и закрыла вкладку. Focused Escape после исправления проверен реальным Swing SDK regression. Два одновременно dirty UI Document дополнительно CU PASS в блоке B1.
 - **18 CU PASS по подчастям:** Slider drag за пределы clamp, release без залипания capture; Left меняет по step=5. Scroll View 160 с дочерним Text 500 прокручивается и обрезает содержимое; Shift+Tab возвращает предыдущую кнопку. Ранее принятые Input/Checkbox/Dropdown не повторялись. Реальный IME и удержание WASD при смене окна NOT RUN.
 - Верхние Play/Stop после фокуса native Slider: новая native session → Stop, entities=0, **CU PASS**. Ранее исправленная внутренняя Stop уже проходила retest.
-- Новый запуск сохранил Style, PNG и UI документы. После нового Play Slider/Scroll вернулись к исходным runtime значениям. Полный повтор MainMenu→HUD→Pause→Resume в новом процессе не выполнялся.
+- Новый запуск сохранил Style, PNG и UI документы. После нового Play Slider/Scroll вернулись к исходным runtime значениям. Полный MainMenu→HUD→Pause→Resume→Stop новым процессом дополнительно CU PASS в B2.
 - **20/24:** SDK owned HWND lifecycle PASS. Физический вынос через CU не завершён: API drag отвергает endpoint за границей окна. Escape во время удерживаемого физического drag этим API не выполнен. Это NOT RUN, не доказанный дефект docking. DPI 100/150%, контролируемый второй монитор и реальный IME NOT RUN.
 
 ## Что ещё не принято
 
-Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; визуальный combined reusable workflow с bindings; GUI missing-reference и event route picker; сравнение runtime HUD/Inspector и отдельные отказы покупки/partial breakpoint; физический input/window/DPI; полный restart route и сочетания 22–24. Эти части не объявлены PASS.
+Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; визуальный combined reusable workflow с bindings; GUI missing-reference и event route picker; сравнение runtime HUD/Inspector и отдельные отказы покупки/partial breakpoint; физический input/window/DPI; сочетания 22–24. Эти части не объявлены PASS.
 
 Обнаруженные продуктовые дефекты этого батча исправлены и имеют регрессии. Оставшаяся квалификация и analyzer backlog явно отделены от кода. F-III.1 не заморожен, следующий этап не начат.
 
