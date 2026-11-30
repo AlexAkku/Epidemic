@@ -50,6 +50,16 @@
 - Исправлен выбор current item из native DTO для Graph/C# route (с учётом placement), Native operation, UI Signal и Purchase Prefab. Native authoring, wire format, execution и clocks не менялись.
 - В существующий SDK smoke добавлены четыре проверки настоящих Swing combo после native authoring refresh. Финальный standalone Release / полный SDK smoke **PASS, 274.11 s**, 1 декабря 2026, образ `5ff7ca81c51a40189b4d82f0e87d66b2`. Все четыре native DTO/Swing проверки current selection PASS; shutdown surfaces=0, fatal Platform diagnostics отсутствуют. Отдельный Computer Use retest отображения на новом образе не выполнялся: исправление квалифицировано SDK. **B4 PASS** для исправления и описанного native route; managed C# route через GUI и combined Signal сценарий отдельно не закрыты. Native C++ не менялся, повторный CTest/clang-tidy в B4 не запускался; прежний analyzer FAIL не переименован в PASS.
 
+## Завершённый блок B5 — точный отказ покупки и partial contract
+
+1 декабря 2026, база `e158613`. **Пункт 15: AUTO PASS точного native контракта**, в дополнение к CU-отказу без списания из B2. Product code не менялся.
+
+- Постоянный Purchase regression различает cooldown и занятое место: сразу после успешной покупки ожидается gameplay.purchase_cooldown; после 31 native tick при достаточных средствах — gameplay.purchase_space_occupied. Прямое сравнение до/после отвергнутой операции подтверждает неизменные currency и число Entity; transient projectiles не используются как косвенный счётчик.
+- Native Debug EpidemicGameUiTests build **PASS 105.36 s**, адресный CTest Write/Read **PASS 4.23 s**. Остальные пройденные CU-сценарии не повторялись.
+- Changed-file clang-tidy **FAIL 12.50 s**: прежние 9 diagnostics в неизменённых scene_state.h, scene_composition.h, editor_commands.h, editor_project.h. На добавленных строках нет diagnostics; проверки не ослаблялись.
+- Отдельная native IPC проверка partial UI **PASS 3.19 s**: attached Graph выполняет первый damage, breakpoint перед вторым останавливает tick. Inspector Health=93, native UI хранит committed100 с partial=true. Завершение tick даёт Health86 в обоих и partial=false. Authoring остаётся clean. GUI partial отображение ещё проверяется отдельно.
+- Подготовительные partial прогоны с неверным CSV input и накопленным journal в поверхностно скопированном disposable fixture были FAIL, не PASS. Создана чистая отдельная копия и выполнен успешный прогон; правила production recovery не менялись.
+
 ## Проверки кода
 
 - Standalone Release / полный SDK smoke: **PASS, 291.13 s**, образ `8b25f28a5c77487bb3816bb25490185f`. Включает регрессии focused invalid Save/Escape, inherited native Font/Image, верхние Play/Stop во время Loading; GPU pixels, Fit и Flow no-dirty. Также 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned CEF после завершения.
@@ -76,7 +86,7 @@
 
 ## Что ещё не принято
 
-Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; GUI missing-reference и managed C# route; сравнение runtime HUD/Inspector и отдельные отказы покупки/partial breakpoint; физический input/window/DPI; сочетания 22–24. Эти части не объявлены PASS.
+Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; GUI missing-reference и managed C# route; сравнение runtime HUD/Inspector и визуальный partial breakpoint; физический input/window/DPI; сочетания 22–24. Эти части не объявлены PASS.
 
 Обнаруженные продуктовые дефекты этого батча исправлены и имеют регрессии. Оставшаяся квалификация и analyzer backlog явно отделены от кода. F-III.1 не заморожен, следующий этап не начат.
 

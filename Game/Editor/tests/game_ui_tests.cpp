@@ -289,8 +289,20 @@ void Purchase(const std::filesystem::path &path) {
           "purchase did not spawn native entity");
     Check(Take(game.Execute("gameplay.economy.get.v1", self, 0)) == initial,
           "purchase currency mismatch");
-    Check(!game.Purchase(self, rt::AssetId::FromString("arena.turret"), 25),
-          "purchase duplicate/cooldown accepted");
+    const auto cooldown = game.Purchase(self, rt::AssetId::FromString("arena.turret"), 25);
+    Check(!cooldown && cooldown.GetError().code == "gameplay.purchase_cooldown",
+          "purchase duplicate did not report cooldown");
+    Take(game.Execute("gameplay.economy.award.v1", self, 25));
+    for (int tick = 0; tick < 31; ++tick)
+        Take(play->Tick({1}));
+    const auto occupied_count = context->entities.AllEntities().size();
+    const auto occupied_currency = Take(game.Execute("gameplay.economy.get.v1", self, 0));
+    const auto occupied = game.Purchase(self, rt::AssetId::FromString("arena.turret"), 25);
+    Check(!occupied && occupied.GetError().code == "gameplay.purchase_space_occupied",
+          "occupied purchase did not reject after cooldown expired");
+    Check(context->entities.AllEntities().size() == occupied_count &&
+              Take(game.Execute("gameplay.economy.get.v1", self, 0)) == occupied_currency,
+          "occupied purchase spawned an entity or charged currency");
     Take(play->Stop());
 }
 
