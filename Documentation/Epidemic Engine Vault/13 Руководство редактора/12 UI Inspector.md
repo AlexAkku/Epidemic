@@ -29,6 +29,6 @@ Create Style создаёт общий стиль, назначаемый нес
 
 Binding связывает UI с native runtime полем Entity/component. Text/Progress показывают live-значение; Two-way запись разрешена лишь для совместимого типа/поля. Mock может отличаться от Live.
 
-OnClick/OnChange выбирает action, затем target: экран/overlay, Graph/C# event или gameplay действие. Нужны реальные зарегистрированные route/scope, а для managed типа — успешный Build & Register. Java не исполняет C#.
+OnClick/OnChange выбирает action, затем target: экран/overlay, Graph/C# event или gameplay действие. Нужны реальные зарегистрированные route/scope, а для managed типа — успешный Build & Register. Выбранные Graph/C# route, Native operation, UI Signal и Purchase Prefab отображаются из сохранённых native настроек. У Graph route учитывается и Entity scope: одинаковый event ID у другого placement не означает ту же цель. Java не исполняет C#.
 
 Input использует Backspace, Enter commit и Escape cancel; Checkbox/Dropdown — клавиатурный фокус. Slider ограничен minimum/maximum/step. Scroll View требует содержимого больше viewport. Отображение кириллицы не доказывает работу реального IME.

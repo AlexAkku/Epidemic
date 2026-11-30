@@ -1,6 +1,6 @@
 # F-III.1 — оставшиеся проверки
 
-30 ноября 2026. **F-III.1-GATE: AWAITING MANUAL ACCEPTANCE. F-III.2 не начат.** Результаты кода, AUTO и Computer Use разделены в [отчёте](FIII1_REPORT.md).
+1 декабря 2026. **F-III.1-GATE: AWAITING MANUAL ACCEPTANCE. F-III.2 не начат.** Результаты кода, AUTO и Computer Use разделены в [отчёте](FIII1_REPORT.md).
 
 Принятые владельцем **1, 2, 4, 5, 7, 8** не повторять. Дефект **6** исправлен и CU PASS. Действия ниже относятся только к оставшимся подчастям; исходные номера сохранены в справочнике после активного списка.
 
@@ -13,17 +13,17 @@
 | 12 | AUTO: bounded OnEnter cycle и invalid ButtonClick reference; CU: warning dead-end | GUI удалённая ссылка UI Document и её восстановление |
 | 13–17 | Базовый маршрут пройден ранее; AUTO: native Event/tick/modal/Step/authoring isolation, purchase/insufficient/cooldown | HUD/Inspector и session reset CU PASS (B2); остаток: точный blocked-space/no-spawn и partial breakpoint |
 | 18 | CU: Input/Checkbox/Dropdown, Shift+Tab, Slider clamp/release/step, Scroll clipping | Реальный IME; удержание gameplay input при смене окна |
-| 19, 23 | AUTO: настоящий Graph Send UI Signal → Pause; C# Health 100→86 → native UI Text = Runtime Inspector; неверный Two-way атомарно отвергнут | GUI Graph/C# Event route picker; новый экран + Signal + modal одним маршрутом |
+| 19, 23 | AUTO: настоящий Graph Send UI Signal → Pause; C# Health 100→86 → native UI Text = Runtime Inspector; неверный Two-way атомарно отвергнут | Native Graph route/scope и один клик 93→86 CU PASS; current pickers SDK PASS (B4). Остаток: managed route GUI; custom Signal + modal целиком |
 | 20, 24 | SDK: independent HWND/reopen/lifecycle; CU: Flow selection/drag/Undo | Физический вынос/переключение документа и Escape во время удерживаемого drag; DPI/монитор |
 | 21 | Новый процесс сохранил UI/Style/PNG, runtime controls reset | Нет: полный маршрут новым процессом + session reset CU PASS (B2) |
 
 ## Сборка и копия
 
 ```powershell
-& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\1fa41966a60d4d1abc320844c071cffc\EpidemicEditor\EpidemicEditor.exe'
+& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\5ff7ca81c51a40189b4d82f0e87d66b2\EpidemicEditor\EpidemicEditor.exe'
 ```
 
-Standalone Release / полный SDK smoke PASS, 305.52 s. Скопируйте целиком `Samples/FIII_2D_Production_Demo`, включая `.epidemic`, в отдельную папку, откройте её `Project.epidemicproj`, разверните окно. Для runtime выберите штатный `UI/GameFlow` → Use for Play → Save. Собственные QA Flow могли назначать другой entry. Эталон не редактировать.
+Standalone Release / полный SDK smoke PASS, 274.11 s (B4). Скопируйте целиком `Samples/FIII_2D_Production_Demo`, включая `.epidemic`, в отдельную папку, откройте её `Project.epidemicproj`, разверните окно. Для runtime выберите штатный `UI/GameFlow` → Use for Play → Save. Собственные QA Flow могли назначать другой entry. Эталон не редактировать.
 
 ## Активный остаток — не повторять уже пройденные части
 
@@ -33,7 +33,7 @@ Standalone Release / полный SDK smoke PASS, 305.52 s. Скопируйте
 4. **12: missing reference.** В отдельной копии создайте UI Document и Screen, ссылающийся на него. Попробуйте удалить документ через Explorer: нужен явный отказ с reason либо missing-reference diagnostic. Восстановите через Undo/Restore или переназначьте Screen; диагностика исчезает после исправления. Не удаляйте единственную копию рабочих UI. OnEnter cycle уже покрыт native тестом, повтор не обязателен.
 5. **15/16: остаток runtime.** MainMenu→HUD→Pause→Resume→Stop новым процессом, согласованные Health/Currency и session reset уже CU PASS (B2), не повторять. Для покупки осталась точная квалификация blocked-space: нужен явный reason и отсутствие нового игрового объекта (transient projectiles не подходят как счётчик покупок). Для partial установите breakpoint на исполняемый Graph node, дождитесь остановки: UI остаётся последней committed публикацией, debugger может показывать partial tick; снимите breakpoint. Native authoring isolation уже покрыта AUTO.
 6. **18/20/24: физический input/window.** В Game удерживайте WASD, переключитесь на другое окно и отпустите там; возврат не оставляет движение/кнопку зажатыми. Для IME используйте установленный метод с composition/commit/cancel; обычная вставка кириллицы его не заменяет. Вынесите UI Document/Flow в отдельное окно, переключите UI/Graph/Game: Palette/Inspector следуют активному документу, чужого viewport поверх окон нет. На Flow начните drag Screen и нажмите Escape до отпускания мыши: координаты/revision не меняются. Закройте отделённое окно, reopen. DPI 100/150% и другой монитор проверять только при реальной возможности, иначе NOT RUN. API Computer Use не позволяет выполнить endpoint вне текущего окна или клавишу во время удержания drag, поэтому эти действия пока не квалифицированы физически.
-7. **19/23: GUI event route и combined Signal.** После Build & Register реально прикреплённого managed компонента выберите на Button Graph/C# Event, существующий route и Live Entity scope; в Play один клик должен вызвать один ожидаемый эффект. Затем собственный Screen с Button/Input и Signal transition с уникальным именем: реально исполняемый native Graph → Send UI Signal с тем же именем открывает именно этот экран. Enter подтверждает Input, дополнительный символ + Escape возвращает подтверждённое; modal Pause блокирует нижнюю кнопку, Resume не повторяет эффект. Native Graph Signal, managed read и несовместимый Two-way уже прошли AUTO; здесь проверяется целиком пользовательский маршрут настройки.
+7. **19/23: managed route и combined Signal.** Native Graph Event route/scope через GUI и один клик Health 93→86 уже CU PASS (B4), не повторять. Исправление отображения четырёх выбранных Action targets SDK PASS. Осталась managed ветка: после Build & Register реально прикреплённого managed компонента выберите на Button Graph/C# Event, существующий route и Live Entity scope; в Play один клик должен вызвать один ожидаемый эффект. Затем собственный Screen с Button/Input и Signal transition с уникальным именем: реально исполняемый native Graph → Send UI Signal с тем же именем открывает именно этот экран. Enter подтверждает Input, дополнительный символ + Escape возвращает подтверждённое; modal Pause блокирует нижнюю кнопку, Resume не повторяет эффект. Native Graph Signal, managed read и несовместимый Two-way уже прошли AUTO; здесь проверяется целиком пользовательский маршрут настройки.
 
 Сообщите номера подчастей и PASS/NOT RUN либо действие и фактический результат. Ни одна непроверенная среда не превращается в PASS по успешному SDK smoke.
 

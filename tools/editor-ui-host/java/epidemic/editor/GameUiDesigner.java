@@ -230,11 +230,11 @@ public final class GameUiDesigner implements AutoCloseable {
             if(action==1||action==2)choose("Target Screen",screens,screens.stream().filter(v->id(v.id()).equals(w.get("targetScreen"))).findFirst().orElse(null),v->set("targetScreen",id(v.id())));
             var scopes=new LinkedHashMap<Long,Bridge.UiBinding>();for(var b:dto.bindings())if(b.placement()!=0)scopes.putIfAbsent(b.placement(),b);
             if(action>=8)choose("Live Entity scope",List.copyOf(scopes.values()),scopes.get(GameUiModel.unsigned(w.get("targetPlacement"))),v->set("targetPlacement",id(v.placement())));
-            if(action==8)choose("Graph / C# route",dto.events(),v->setMany("targetPlacement",id(v.placement()),"event","event:"+id(v.id()),"action","8"));
-            if(action==9)choose("Native operation",dto.operations(),v->setMany("event",v.id(),"action","9"));
-            if(action==11)choose("UI Signal",dto.signals(),v->setMany("event",v.name(),"action","11"));
+            if(action==8)choose("Graph / C# route",dto.events(),dto.events().stream().filter(v->v.placement()==GameUiModel.unsigned(w.get("targetPlacement"))&&w.get("event").equals("event:"+id(v.id()))).findFirst().orElse(null),v->setMany("targetPlacement",id(v.placement()),"event","event:"+id(v.id()),"action","8"));
+            if(action==9)choose("Native operation",dto.operations(),dto.operations().stream().filter(v->v.id().equals(w.get("event"))).findFirst().orElse(null),v->setMany("event",v.id(),"action","9"));
+            if(action==11)choose("UI Signal",dto.signals(),dto.signals().stream().filter(v->v.name().equals(w.get("event"))).findFirst().orElse(null),v->setMany("event",v.name(),"action","11"));
             if(action>=8)field("argument","Argument / purchase cost",w.get("argument"));
-            var reply=latest.get();if(action==10&&reply!=null&&reply.snapshot()!=null)choose("Purchase Prefab",reply.snapshot().documents().stream().filter(d->d.kind()==1).toList(),d->setMany("targetPrefab",id(d.id()),"action","10"));
+            var reply=latest.get();if(action==10&&reply!=null&&reply.snapshot()!=null)choose("Purchase Prefab",reply.snapshot().documents().stream().filter(d->d.kind()==1).toList(),reply.snapshot().documents().stream().filter(d->d.kind()==1&&id(d.id()).equals(w.get("targetPrefab"))).findFirst().orElse(null),d->setMany("targetPrefab",id(d.id()),"action","10"));
         }
         var reply=latest.get();if(image||text){section("Assets");if(reply!=null&&reply.snapshot()!=null){var assets=reply.snapshot().assets().stream().filter(a->!a.trashed()).toList();
             if(image){long assignedImage=effectiveAsset(w,false);var images=assets.stream().filter(UiPanels::texture).toList();choose("Image",images,images.stream().filter(a->a.id()==assignedImage).findFirst().orElse(null),v->set("image",id(v.id())));row("",button("Clear Image",()->set("image","0")));choose("Sprite Region",dto.regions().stream().filter(r->r.image()==GameUiModel.unsigned(w.get("image"))).toList(),r->set("region",id(r.id())));row("",button("Whole image",()->set("region","0")));}

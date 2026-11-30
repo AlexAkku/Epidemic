@@ -1,6 +1,6 @@
 # F-III.1 — текущий отчёт
 
-30 ноября 2026. Отправная точка батча: `80432de`. **F-III.1-GATE: AWAITING MANUAL ACCEPTANCE. F-III.2 не начат.** Полные сценарии не переводятся в PASS по частичному или только автоматическому покрытию.
+Обновлено 1 декабря 2026. Отправная точка батча: `80432de`. **F-III.1-GATE: AWAITING MANUAL ACCEPTANCE. F-III.2 не начат.** Полные сценарии не переводятся в PASS по частичному или только автоматическому покрытию.
 
 ## Исправления
 
@@ -41,6 +41,15 @@
 - Значение Pause=100 ожидаемо: исходный UiStarter намеренно задаёт экземпляру Maximum Health binding maximum/maximum, HUD — points/maximum (`Game/Editor/example/ui_sample.h`). Это подтверждает независимые instance bindings, а не зависший Health.
 - Stop завершает session, entities=0. Save/Open reusable другим backend процессом уже AUTO PASS в предыдущем батче; полный новый GUI процесс для B3 повторно не запускался.
 
+## Завершённый блок B4 — Graph event picker
+
+База `99c5f4f`. В собственной QA-копии штатными Bridge/Execute командами подготовлен attached native Graph QA Button Damage Event: Event → Native Call, Input=7. Отдельная модель графа не создавалась.
+
+- Через UI выбран Shared A → Graph/C# Event → QA Button Damage Event / Registered event 2. Scope автоматически выбран Arena Player Turret. **CU PASS исполнения:** при Play начальная активация дала Health=93; один клик Shared A дал 86 в native Runtime Inspector и подписи Entity. Повторного эффекта от перерисовки до Stop не наблюдалось.
+- **Найден дефект:** выбранный route снова показывался как None / choose… при сохранённом и работающем native event. В buildInspector не передавался current selected item.
+- Исправлен выбор current item из native DTO для Graph/C# route (с учётом placement), Native operation, UI Signal и Purchase Prefab. Native authoring, wire format, execution и clocks не менялись.
+- В существующий SDK smoke добавлены четыре проверки настоящих Swing combo после native authoring refresh. Финальный standalone Release / полный SDK smoke **PASS, 274.11 s**, 1 декабря 2026, образ `5ff7ca81c51a40189b4d82f0e87d66b2`. Все четыре native DTO/Swing проверки current selection PASS; shutdown surfaces=0, fatal Platform diagnostics отсутствуют. Отдельный Computer Use retest отображения на новом образе не выполнялся: исправление квалифицировано SDK. **B4 PASS** для исправления и описанного native route; managed C# route через GUI и combined Signal сценарий отдельно не закрыты. Native C++ не менялся, повторный CTest/clang-tidy в B4 не запускался; прежний analyzer FAIL не переименован в PASS.
+
 ## Проверки кода
 
 - Standalone Release / полный SDK smoke: **PASS, 291.13 s**, образ `8b25f28a5c77487bb3816bb25490185f`. Включает регрессии focused invalid Save/Escape, inherited native Font/Image, верхние Play/Stop во время Loading; GPU pixels, Fit и Flow no-dirty. Также 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned CEF после завершения.
@@ -67,7 +76,7 @@
 
 ## Что ещё не принято
 
-Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; GUI missing-reference и event route picker; сравнение runtime HUD/Inspector и отдельные отказы покупки/partial breakpoint; физический input/window/DPI; сочетания 22–24. Эти части не объявлены PASS.
+Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; GUI missing-reference и managed C# route; сравнение runtime HUD/Inspector и отдельные отказы покупки/partial breakpoint; физический input/window/DPI; сочетания 22–24. Эти части не объявлены PASS.
 
 Обнаруженные продуктовые дефекты этого батча исправлены и имеют регрессии. Оставшаяся квалификация и analyzer backlog явно отделены от кода. F-III.1 не заморожен, следующий этап не начат.
 
@@ -78,7 +87,7 @@
 Текущий проверенный EXE после финального ревью:
 
 ```powershell
-& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\1fa41966a60d4d1abc320844c071cffc\EpidemicEditor\EpidemicEditor.exe'
+& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\5ff7ca81c51a40189b4d82f0e87d66b2\EpidemicEditor\EpidemicEditor.exe'
 ```
 
 Push не выполняется.

@@ -2075,7 +2075,23 @@ public final class PlatformSession implements Disposable {
         String doc=Long.toUnsignedString(ui.identity().id()),widget=Long.toUnsignedString(smokeUiModel(bridge.latest().ui().model()).widgets().getLast().id());
         bridge.call(44,"style-add",doc,"Inherited QA assets").thenCompose(created->{String style=Long.toUnsignedString(smokeUiModel(created.ui().model()).styles().getLast().id());return bridge.call(44,"style-set",doc,style,"font",Long.toUnsignedString(font.id())).thenCompose(r->bridge.call(44,"style-set",doc,style,"image",Long.toUnsignedString(image.id()))).thenCompose(r->bridge.call(44,"properties",doc,widget,"style "+style+" styleOverride 0 font 0 image 0"));}).whenComplete((reply,error)->edt(()->{
             if(error!=null){failure(error);return;}
-            waitFor(()->ready()&&smokeUiModel(bridge.latest().ui().model()).widgets().getLast().get("font").equals("0")&&((JComboBox<?>)named(ui.inspector(),"ui.choice.Font (TTF / OTF)")).getSelectedItem() instanceof Bridge.Asset selected&&selected.id()==font.id(),0,()->{var chosen=((JComboBox<?>)named(ui.inspector(),"ui.choice.Image")).getSelectedItem();require(chosen instanceof Bridge.Asset selected&&selected.id()==image.id(),"Inherited native image reset to Choose");record("PASS shared Style effective native Font/Image pickers with explicit local assets cleared");next.run();});
+            waitFor(()->ready()&&smokeUiModel(bridge.latest().ui().model()).widgets().getLast().get("font").equals("0")&&((JComboBox<?>)named(ui.inspector(),"ui.choice.Font (TTF / OTF)")).getSelectedItem() instanceof Bridge.Asset selected&&selected.id()==font.id(),0,()->{var chosen=((JComboBox<?>)named(ui.inspector(),"ui.choice.Image")).getSelectedItem();require(chosen instanceof Bridge.Asset selected&&selected.id()==image.id(),"Inherited native image reset to Choose");record("PASS shared Style effective native Font/Image pickers with explicit local assets cleared");smokeUiActionPickers(ui,0,next);});
+        }));
+    }
+    private void smokeUiActionPickers(epidemic.editor.GameUiDesigner ui,int index,Runnable next){
+        String doc=Long.toUnsignedString(ui.identity().id()),widget=Long.toUnsignedString(smokeUiModel(bridge.latest().ui().model()).widgets().getLast().id());
+        if(index==4){bridge.call(44,"properties",doc,widget,"action 0").whenComplete((r,e)->edt(()->{if(e!=null)failure(e);else next.run();}));return;}
+        var dto=bridge.latest().ui();String label,properties;Object selected;
+        switch(index){
+            case 0->{var event=dto.events().getFirst();label="Graph / C# route";selected=event;properties="action 8 targetPlacement "+Long.toUnsignedString(event.placement())+" event \"event:"+Long.toUnsignedString(event.id())+"\"";}
+            case 1->{var operation=dto.operations().getFirst();label="Native operation";selected=operation;properties="action 9 event \""+operation.id()+"\"";}
+            case 2->{var signal=dto.signals().getFirst();label="UI Signal";selected=signal;properties="action 11 event \""+signal.name()+"\"";}
+            case 3->{var prefab=snapshot.documents().stream().filter(d->d.kind()==1).findFirst().orElseThrow();label="Purchase Prefab";selected=prefab;properties="action 10 targetPrefab "+Long.toUnsignedString(prefab.id());}
+            default->throw new IllegalArgumentException("UI action picker index");
+        }
+        bridge.call(44,"properties",doc,widget,properties).whenComplete((reply,error)->edt(()->{
+            if(error!=null){failure(error);return;}
+            waitFor(()->ready()&&named(ui.inspector(),"ui.choice."+label) instanceof JComboBox<?> picker&&Objects.equals(picker.getSelectedItem(),selected),0,()->{record("PASS native UI action selection retained: "+label);smokeUiActionPickers(ui,index+1,next);});
         }));
     }
     private void smokeUiPalette(epidemic.editor.GameUiDesigner ui,Runnable next){
