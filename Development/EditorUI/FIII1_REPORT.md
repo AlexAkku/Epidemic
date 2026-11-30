@@ -60,6 +60,14 @@
 - Отдельная native IPC проверка partial UI **PASS 3.19 s**: attached Graph выполняет первый damage, breakpoint перед вторым останавливает tick. Inspector Health=93, native UI хранит committed100 с partial=true. Завершение tick даёт Health86 в обоих и partial=false. Authoring остаётся clean. GUI partial отображение ещё проверяется отдельно.
 - Подготовительные partial прогоны с неверным CSV input и накопленным journal в поверхностно скопированном disposable fixture были FAIL, не PASS. Создана чистая отдельная копия и выполнен успешный прогон; правила production recovery не менялись.
 
+## Завершённый блок B6 — визуальный partial breakpoint
+
+1 декабря 2026, образ `5ff7ca81c51a40189b4d82f0e87d66b2`, отдельная `.ai/fiii1-partial-qa` с двумя native damage calls и сохранённым breakpoint на втором. **Пункт 16 CU PASS**, нового product code нет.
+
+- Play/MainMenu → Start: Paused, session 1, tick 1. В native Game видна жёлтая пометка Debug partial tick / last committed UI values; HUD Health=100, Runtime Inspector points=93.
+- Один Step Tick: tick 2, HUD и Inspector показывают 86, partial-пометка исчезла. Поэтому частичное состояние debugger не выдаётся за committed UI.
+- Stop: entities=0; редактор закрыт. Временный breakpoint принадлежит только отдельной QA-копии, проект владельца и основной sample не менялись.
+
 ## Проверки кода
 
 - Standalone Release / полный SDK smoke: **PASS, 291.13 s**, образ `8b25f28a5c77487bb3816bb25490185f`. Включает регрессии focused invalid Save/Escape, inherited native Font/Image, верхние Play/Stop во время Loading; GPU pixels, Fit и Flow no-dirty. Также 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned CEF после завершения.
@@ -86,7 +94,7 @@
 
 ## Что ещё не принято
 
-Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; GUI missing-reference и managed C# route; сравнение runtime HUD/Inspector и визуальный partial breakpoint; физический input/window/DPI; сочетания 22–24. Эти части не объявлены PASS.
+Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; GUI missing-reference и managed C# route; сравнение runtime HUD/Inspector и  физический input/window/DPI; сочетания 22–24. Эти части не объявлены PASS.
 
 Обнаруженные продуктовые дефекты этого батча исправлены и имеют регрессии. Оставшаяся квалификация и analyzer backlog явно отделены от кода. F-III.1 не заморожен, следующий этап не начат.
 
