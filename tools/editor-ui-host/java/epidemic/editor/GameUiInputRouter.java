@@ -61,7 +61,7 @@ public final class GameUiInputRouter {
     private boolean textFocused(){return frame!=null&&frame.nodes().stream().anyMatch(n->n.focused()&&n.kind()==9);}
     public boolean key(KeyEvent event,boolean down){
         if(frame==null||session==0||frame.nodes().isEmpty()||down&&(event.isControlDown()||event.isAltDown()||event.isMetaDown()))return false;
-        int code=event.getKeyCode();if(code<1||code>255)return false;
+        int code=switch(event.getKeyCode()){case KeyEvent.VK_ENTER->13;case KeyEvent.VK_DELETE->46;default->event.getKeyCode();};if(code<1||code>255)return false;
         if(down){if(held.add(code))dispatch(3,0,0,0,code==KeyEvent.VK_TAB&&event.isShiftDown()?0x10009:code,"");}else if(held.remove(code))dispatch(8,0,0,0,code,"");event.consume();return true;
     }
 

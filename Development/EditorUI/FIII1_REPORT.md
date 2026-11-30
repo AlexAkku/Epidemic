@@ -1,45 +1,63 @@
 # F-III.1 — текущий отчёт
 
-29 ноября 2026. Отправная точка этой доработки: `d8455c6`. **F-III.1-GATE: AWAITING MANUAL ACCEPTANCE. F-III.2 не начат.** Владелец подтвердил прежние проверки запуска, Explorer, Graph authoring/Save, базового создания виджетов, Move/Resize, pivot и profiles; повторять их целиком не требуется. Активная [ручная инструкция](FIII1_MANUAL_QA.md) переписана и содержит только исправления и ещё не принятые сценарии.
+30 ноября 2026. Отправная точка текущего батча: `2b50266`. **F-III.1-GATE: AWAITING MANUAL ACCEPTANCE. F-III.2 не начат.** Непройденные проверки не переводятся в PASS по наличию кода.
 
-## Реализация
+## Реализация текущего батча
 
-Native UI Document/Flow v1 и archive v2 сохраняют единственного C++ владельца: Project/Workspace/history, layout, UI runtime input/bindings/actions, Flow stack и игровой clock. Java хранит DTO, selection, drafts и gesture preview. MainMenu/HUD/Pause/GameOver и reusable HealthBar создаются production-командой Starter. Noto Sans/DirectWrite используют импортированный cooked font с закреплёнными SHA512/OFL. Authoring Save не сохраняет runtime значения. Windows runner/export остаются F-III.3–4.
+- Назначенная текстура рисуется у подходящих controls, в том числе Button, между фоном и границей/текстом. Ранее presenter рисовал image только у Kind::Image.
+- Завершённые UI resources загружаются в GPU через GameUiPresenter::Pump **до Renderer::Begin**, как и ресурсы Scene. Ранее CreateTexture вызывался при recording и отказывал с `Invalid external BGRA texture`; это объясняет длительное Image loading/unavailable. Presenter показывает конкретную ошибку ресурса вместо общей надписи. Foreground tint сохраняется.
+- Game Fit использует Scrollable host, который отслеживает viewport extent. Убран preferred size 0×0 и revalidate-loop из sizeGame.
+- Flow click без движения не посылает screen-set; hit-test идёт от верхнего нарисованного экрана. Сброс drag delta, Snap, selected outline и Escape cancellation находятся в том же gesture-контексте.
+- Java Enter нормализуется в native key 13, Delete — 46; pressed/released используют один код.
+- Runtime command gate допускает transient Loading после focus-loss input-reset/blur, сохраняя project/generation/connection и capability checks. Проверка capability берётся непосредственно из актуального native reply, без вторичного требования Ready.
+- Добавлены регрессии: реальный GPU pixel назначенного Button image с учётом native tint, Flow selection без revision mutation, Fit native extent и production Runtime Stop при transient Loading. Первый прогон выявил запрет GPU upload внутри кадра; последующее сравнение пикселей скорректировано на предусмотренный foreground tint. Эти неуспешные прогоны не являются PASS.
 
-Исправления текущего review:
-
-- Double-click по категории UI Palette раскрывает её и не создаёт последний выбранный Widget. Add и DnD доступны только для листовых типов.
-- Новая UI Document привязывает Palette/Inspector после завершения регистрации FileEditor; предусмотрено разрешение active file identity до доступности Editor instance. Это исправляет пустую Palette при первом открытии, а не только чужую global selection.
-- UI Flow получает собственную Palette Add Screen/Add Transition. Inspector редактирует entry/выбранный экран/переходы, не добавляет Widgets. Выбор экрана на Canvas меняет его Inspector.
-- UI Inspector показывает поля по Widget kind: Canvas/layout, текст/шрифт, изображения, controls/value, actions, templates. Action-specific targets отображаются после выбора действия. Font/Image и режимы показывают native назначение, включая эффективные shared-style assets. Категории сворачиваются с сохранением состояния на тип элемента; прокрутка ускорена.
-- Scalar Inspector Scene/Prefab группирует native descriptors по компоненту, сохраняет field draft/history/override semantics. Components/Resources сворачиваются; недоступные группы действий скрыты. Scene Tools подключена к native selection/fields/commands вместо F2 gallery. Корень Scene не получает вымышленных параметров.
-- Scene и Prefab имеют разные контексты Tool Windows: Prefab Editor не подмешивается к сцене. Scene Hierarchy вынесена в отдельную левую свёрнутую Tool Window; UI Hierarchy сохраняется рядом.
-- Code Properties подключена к active C# editor: read-only имя/путь/UTF-8/длина/Saved-Modified, managed build state и project registered type count. Значения компонентов по-прежнему редактируются через Prefab/Scene Inspector. **LSP symbol properties/редактирование C# деклараций через Code Properties не реализованы** и явно оставлены backlog, а не помечены завершённым F4.
-
-## Исполнение нескольких Entity
-
-Владелец принимает последовательное нанесение урона в его проекте как неблокирующее ограничение. Не устанавливается константа «один тик на Entity» и не заявляется локализация причины конкретного проекта. Существующая five-Entity fixture действительно исполняет повреждение в одном native tick; это не общий barrier contract для любых независимых Graph activation.
-
-Зафиксирован [контракт в FIII_DATA_ADR](FIII_DATA_ADR.md): отдельные activation/VM/budgets/wait/due; committed tick snapshot может содержать A=93/B=100, если B получает эффект позже. Визуальная одновременность не является тестом детерминизма. Для атомарного AoE нужна одна native gameplay операция/транзакция над всем набором целей; универсальный batch API здесь не вводится. Runtime checkpoint/replay потребует scheduler/VM continuation/event state, а не только ComponentStore. Java не вводит второй игровой цикл. Production scheduler и native регрессии не менялись.
+Изменения не вводят Java gameplay loop и не меняют native scheduler. Принятый контракт независимых Graph activation сохраняется: последовательное получение урона само по себе не означает недетерминизм. Атомарный AoE требует одной native операции/транзакции над набором целей. См. [FIII_DATA_ADR](FIII_DATA_ADR.md).
 
 ## Проверки
 
-- Семантический review изменённых Java/resources/test файлов выполнен. Исправлены независимость collapse от динамической visible-группы, область Image tint и active source metadata.
-- Impeccable detect изменённых UI файлов: PASS, `[]`. Computer Use не использовался.
-- Первый compile остановился на неверном method reference в anonymous listener; исправлено на `PlatformSession.this`. Это не PASS.
-- Промежуточный packaged SDK — PASS (321.21 s). Проверки включают Font/Image native assignment/retained picker, Canvas-vs-Button fields, collapse/selection, first new UI owner, category double-click и Flow palette.
-- Адресные Java registry/sections и Recent: PASS (47 panels, 77 schemas/570 fields; collapse защищён от native visibility refresh, Recent canonical/Unicode/restart/missing).
-- Финальная standalone Release сборка и полный штатный SDK smoke — **PASS (328.07 s)**. Пройдены C# Source/Code Properties, Scene/Prefab context и отдельная Scene Hierarchy, Graph/asset/scalar regressions, typed UI Inspector/resource assignments/categories, UI Flow palette, native DirectWrite/independent HWND, 100 UI lifetimes, reconnect и shutdown с surfaces=0. Wrapper подтвердил отсутствие owned launcher/CEF процессов после завершения. Две прежние Java deprecation/removal warnings сохранены. Полный CTest не перезапускался: C++ production не менялся. Историческая native квалификация `c8994bd`/`d8455c6` сохраняется, но не выдаётся за текущий rerun. Исторический aggregate static FAIL/backlog в прежних consumers и MSVC не исправлялся и не подавлен.
+- Native Release EpidemicUiViewport: **PASS**, финальная сборка 93.47 s.
+- Architecture freeze self-test: **PASS**, native/script/managed routing принят, forbidden fixtures отвергнуты.
+- Финальный standalone Release / полный SDK smoke: **PASS, 284.24 s**. Новые GPU/Flow/Fit/Loading-Stop регрессии прошли; 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned launcher/CEF после завершения — PASS. Две прежние Java deprecation/removal warnings сохранены.
+- Changed-file analysis: **FAIL**, не подавлен. Общая database не содержала standalone adapter; подготовлена актуальная host-specific база `build/ui-host-clangd`. Dependency scan и header consumer прошли. Два TU получают диагностики в неизменённых `scene_state.h` (signed bitwise), `renderer.h` (narrowing), `scene_composition.h` (noexcept), а также старых участках `native_viewport.cpp` (float loops и прочие существующие warnings). Это backlog, а не PASS анализаторов. Pipeline/allowlists/checks не изменялись.
+- Документация: **PASS** механической проверки 17 страниц, внутренних wikilinks и покрытия всех 47 зарегистрированных панелей.
+- Полный CTest в этом батче не запускался. Native gameplay/core не менялись; SDK smoke и native viewport build квалифицируются отдельно от CTest.
 
-## Сборка для ручной приёмки
+## Computer Use: точечный прогон
 
-Проверенный образ:
+Использован навык [computer-use](C:/Users/Akku/.codex/plugins/cache/openai-bundled/computer-use/26.1120.50957/skills/computer-use/SKILL.md). Проверялась только собственная копия `.ai/manual-qa-20261130/Project.epidemicproj`, не исходный проект владельца. Между UI-прогонами Computer Use прекращался; код и тесты менялись обычными инструментами.
+
+На образе `7b2d1dd6882c4fc59d1878a8eaaa5622` реально подтверждено:
+
+- Назначенная Turret.png видна на Start Button в native Game.
+- Fit viewport показывает меню и после скрытия/возврата Tool Windows занимает доступную область.
+- Input: `Игрок` → `Игрокф` → Enter → `Игрокфи` → Escape возвращает **Игрокф**. Enter commit исправлен.
+- Flow revision 13 остаётся 13 при клике на HUD, без dirty.
+- Drag из перекрытия GameOver/QA Screen перемещает верхний QA Screen, revision 14; Undo возвращает позицию и revision 13.
+- Внутренняя Stop ещё отказала: обнаружено вторичное Ready-требование в supports; исправлено после этого прогона. Верхняя Stop завершила session, runtime entities=0. Этот отказ исправлен в финальном образе; результаты retest ниже.
+
+На финальном образе `7e85356fa5d249b49a99c27e661d2db8` дополнительно **CU PASS**: внутренняя Stop после фокуса Input завершает Session 1; повторный Play → HUD показывает загруженное изображение вместо Image loading; внутренняя Stop во время Running завершает Session 2 на Tick 403, entities=0. Окно закрыто штатно.
+
+Escape посередине физического Flow drag и авторские значения после Stop отдельно не сравнивались. DPI/второй монитор/реальный IME остаются NOT RUN.
+
+## Ручная приёмка и остаток
+
+По текущей нумерации владелец принял **1, 2, 4, 5, 7, 8**. У пункта 6 устранён и визуально подтверждён заявленный дефект текстуры; это не заменяет весь дополнительный style/atlas workflow пункта 9.
+
+Пункт 3 частично проверен: Add Screen/Signal authoring, Save/reopen, Inspector selection, исправленные click/drag/Undo. Изменение modal/document и Use for Play специально не перепроверялись. 9–18 имеют частичные результаты предыдущего прогона: основной MainMenu/HUD/Pause/GameOver/Restart, Damage/Money, покупка/отказ при нехватке средств, modal blocking, Step Tick, Checkbox/Dropdown. Не заявлены полные PASS для cooldown/blocked-space, shared style/reusable propagation, close dialogs, invalid references/OnEnter cycle, gameplay signal/managed binding, независимого UI окна и нового процесса с полным повтором маршрута. Подробные действия: [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md).
+
+Добавлены **22–24**, три новых сочетания функций: Style/override/new process; Signal/new screen/modal input; Flow gesture/Undo/independent window. Пока NOT RUN. Принятые владельцем сценарии повторять не требуется.
+
+## Пользовательское руководство
+
+В Vault создана папка [13 Руководство редактора](<../../Documentation/Epidemic Engine Vault/13 Руководство редактора/00 Начало работы.md>): 17 страниц по панелям, функциям, практическим действиям и ограничениям. Все 47 панелей перечислены; gallery/planned панели отделены от реально подключённых функций. Главная Vault ссылается на новый раздел.
+
+## Текущий образ
+
+Standalone Release с финальным smoke и retest:
 
 ```powershell
-& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\e598bacfa8e44d19bbc9701607439275\EpidemicEditor\EpidemicEditor.exe'
+& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\7e85356fa5d249b49a99c27e661d2db8\EpidemicEditor\EpidemicEditor.exe'
 ```
- Старый ярлык и `Temp/U/distribution` могут указывать на принятую F-II сборку; используйте конкретный EXE. Полная актуальная инструкция: [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md).
 
-## Оставшееся
-
-Ручная приёмка новых Inspector/Palette/context и ещё не проверенных UI runtime/Flow/style/binding/close сценариев. Физические DPI/IME и второй монитор — отдельно NOT RUN до проверки владельцем. Native AoE atomic batch и полноценный runtime checkpoint/replay — будущие задачи при появлении соответствующего project requirement; текущая доработка их не имитирует. LSP Code Properties — явный backlog. F-III.2 не начинается до закрытия текущей приёмки.
+Предыдущие verification-images не содержат последний runtime gate fix. Push не выполняется.

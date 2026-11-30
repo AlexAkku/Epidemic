@@ -221,8 +221,11 @@ std::array<std::size_t, 2> GameUiPresenter::FontStatus() const {
     return result;
 }
 
-void GameUiPresenter::Draw(p::Renderer &renderer, float width, float height) {
+void GameUiPresenter::Pump(p::Renderer &renderer) {
     impl_->Pump(renderer);
+}
+
+void GameUiPresenter::Draw(p::Renderer &renderer, float width, float height) {
     const auto &frame = impl_->frame;
     if (frame.nodes.empty())
         return;
@@ -258,37 +261,7 @@ void GameUiPresenter::Draw(p::Renderer &renderer, float width, float height) {
             node.kind != u::Kind::Image && node.kind != u::Kind::Reusable)
             renderer.RoundRect(x, y, w, h, F(node.style.radius),
                                static_cast<unsigned>(background & 0xffffffu), Alpha(background, 1));
-        if (node.kind != u::Kind::Canvas && node.kind != u::Kind::Text &&
-            node.kind != u::Kind::Image && Alpha(node.style.border, 1) > 0) {
-            const auto color = static_cast<unsigned>(node.style.border & 0xffffffu);
-            renderer.Line(x, y, x + w, y, color, 1, Alpha(node.style.border, 1));
-            renderer.Line(x + w, y, x + w, y + h, color, 1, Alpha(node.style.border, 1));
-            renderer.Line(x + w, y + h, x, y + h, color, 1, Alpha(node.style.border, 1));
-            renderer.Line(x, y + h, x, y, color, 1, Alpha(node.style.border, 1));
-        }
-        const double fraction =
-            node.maximum > node.minimum
-                ? std::clamp((node.value - node.minimum) / (node.maximum - node.minimum), 0., 1.)
-                : 0;
-        if (node.kind == u::Kind::Progress || node.kind == u::Kind::Slider) {
-            if (node.kind == u::Kind::Progress && node.image_mode == 1)
-                renderer.Rect(x + w * .35f, y + h * (1 - F(fraction)), w * .3f, h * F(fraction),
-                              foreground, Alpha(node.style.foreground, 1));
-            else
-                renderer.Rect(x, y + h * .35f, w * F(fraction), h * .3f, foreground,
-                              Alpha(node.style.foreground, 1));
-            if (node.kind == u::Kind::Slider)
-                renderer.Circle(x + w * F(fraction), y + h / 2, std::min(8.f, h / 3), foreground);
-        }
-        if (node.kind == u::Kind::Checkbox) {
-            renderer.Rect(x + 4, y + 4, std::max(0.f, std::min(24.f, h - 8)),
-                          std::max(0.f, std::min(24.f, h - 8)),
-                          static_cast<unsigned>(node.style.border & 0xffffffu));
-            if (node.value != 0)
-                renderer.Rect(x + 8, y + 8, std::max(0.f, std::min(16.f, h - 16)),
-                              std::max(0.f, std::min(16.f, h - 16)), foreground);
-        }
-        if (node.kind == u::Kind::Image && node.image) {
+        if (node.image && node.kind != u::Kind::Canvas && node.kind != u::Kind::Text) {
             const auto resource =
                 std::find_if(frame.resources.begin(), frame.resources.end(), [&](const auto &r) {
                     return !r.font && r.id == node.image && r.region == node.region;
@@ -335,9 +308,43 @@ void GameUiPresenter::Draw(p::Renderer &renderer, float width, float height) {
                     } else
                         renderer.TextureRegion(entry->second.texture, dx, dy, dw, dh, sx, sy, sw,
                                                sh, 1, false, foreground);
-                } else
-                    renderer.Text(L"Image loading / unavailable", x, y, 14, 0xffaa77, w);
+                } else {
+                    const auto message = entry != impl_->cache.end() && !entry->second.error.empty()
+                                             ? Wide(entry->second.error)
+                                             : L"Image loading";
+                    renderer.Text(message, x, y, 14, 0xffaa77, w);
+                }
             }
+        }
+        if (node.kind != u::Kind::Canvas && node.kind != u::Kind::Text &&
+            node.kind != u::Kind::Image && Alpha(node.style.border, 1) > 0) {
+            const auto color = static_cast<unsigned>(node.style.border & 0xffffffu);
+            renderer.Line(x, y, x + w, y, color, 1, Alpha(node.style.border, 1));
+            renderer.Line(x + w, y, x + w, y + h, color, 1, Alpha(node.style.border, 1));
+            renderer.Line(x + w, y + h, x, y + h, color, 1, Alpha(node.style.border, 1));
+            renderer.Line(x, y + h, x, y, color, 1, Alpha(node.style.border, 1));
+        }
+        const double fraction =
+            node.maximum > node.minimum
+                ? std::clamp((node.value - node.minimum) / (node.maximum - node.minimum), 0., 1.)
+                : 0;
+        if (node.kind == u::Kind::Progress || node.kind == u::Kind::Slider) {
+            if (node.kind == u::Kind::Progress && node.image_mode == 1)
+                renderer.Rect(x + w * .35f, y + h * (1 - F(fraction)), w * .3f, h * F(fraction),
+                              foreground, Alpha(node.style.foreground, 1));
+            else
+                renderer.Rect(x, y + h * .35f, w * F(fraction), h * .3f, foreground,
+                              Alpha(node.style.foreground, 1));
+            if (node.kind == u::Kind::Slider)
+                renderer.Circle(x + w * F(fraction), y + h / 2, std::min(8.f, h / 3), foreground);
+        }
+        if (node.kind == u::Kind::Checkbox) {
+            renderer.Rect(x + 4, y + 4, std::max(0.f, std::min(24.f, h - 8)),
+                          std::max(0.f, std::min(24.f, h - 8)),
+                          static_cast<unsigned>(node.style.border & 0xffffffu));
+            if (node.value != 0)
+                renderer.Rect(x + 8, y + 8, std::max(0.f, std::min(16.f, h - 16)),
+                              std::max(0.f, std::min(16.f, h - 16)), foreground);
         }
         std::string font;
         if (node.font) {

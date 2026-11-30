@@ -31,7 +31,17 @@ public final class RuntimeGameView extends JPanel {
         if(pointerSending||pendingPointer==null)return;var value=pendingPointer;pendingPointer=null;pointerSending=true;
         commands.execute(value.connection(),value.generation(),value.session(),"pointer",new String[]{Double.toString(value.x()),Double.toString(value.y()),value.down()?"1":"0"}).whenComplete((reply,error)->SwingUtilities.invokeLater(()->{pointerSending=false;if(error!=null)status.setText("Pointer rejected: "+error.getMessage());sendPointer();}));
     }
-    private final JPanel gameHost=new JPanel(null);
+    private final JPanel gameHost=new GameHost();
+    private final class GameHost extends JPanel implements Scrollable {
+        GameHost(){super(null);}
+        @Override public Dimension getPreferredSize(){return resolution.getSelectedIndex()==0?new Dimension(640,360):new Dimension(new int[]{0,640,1280,1920}[resolution.getSelectedIndex()],new int[]{0,360,720,1080}[resolution.getSelectedIndex()]);}
+        public Dimension getPreferredScrollableViewportSize(){return new Dimension(640,360);}
+        public int getScrollableUnitIncrement(Rectangle visible,int orientation,int direction){return 32;}
+        public int getScrollableBlockIncrement(Rectangle visible,int orientation,int direction){return Math.max(32,(orientation==SwingConstants.HORIZONTAL?visible.width:visible.height)-32);}
+        public boolean getScrollableTracksViewportWidth(){return resolution.getSelectedIndex()==0;}
+        public boolean getScrollableTracksViewportHeight(){return resolution.getSelectedIndex()==0;}
+        @Override public void doLayout(){sizeGame();}
+    }
     private final JComboBox<String> resolution=new JComboBox<>(new String[]{"Fit viewport","640 x 360","1280 x 720","1920 x 1080"});
     public RuntimeGameView(UiPanels.RuntimeCommand commands){
         this(commands,true);
@@ -49,7 +59,7 @@ public final class RuntimeGameView extends JPanel {
         add(header,BorderLayout.NORTH);if(showViewport){
             var settings=new JPanel(new GridLayout(1,3,4,4));timeScale.setName("runtime.time-scale");timeScale.addActionListener(e->{if(!refreshing&&runtime.live()&&timeScale.getSelectedItem() instanceof String text)invoke("time-scale",text.substring(5,text.length()-1));});settings.add(timeScale);settings.add(resolution);var rates=new JComboBox<String>(new String[]{"Present 60 FPS","Present 120 FPS"});rates.addActionListener(e->viewport.presentationRate(rates.getSelectedIndex()==0?60:120));settings.add(rates);
             var center=new JPanel(new BorderLayout());center.add(settings,BorderLayout.NORTH);gameHost.add(viewport);center.add(new JScrollPane(gameHost));add(center);
-            gameHost.addComponentListener(new ComponentAdapter(){public void componentResized(ComponentEvent e){sizeGame();}});resolution.addActionListener(e->sizeGame());
+            gameHost.addComponentListener(new ComponentAdapter(){public void componentResized(ComponentEvent e){sizeGame();}});resolution.addActionListener(e->{gameHost.revalidate();sizeGame();});
         }else add(new JLabel("Controls share the native Game session"));add(focus,BorderLayout.SOUTH);viewport.grid(false);viewport.presentationRate(60);
         uiInput=new GameUiInputRouter(viewport,args->uiCommands.apply(args),this::releaseInput);
         viewport.addMouseListener(new MouseAdapter(){public void mousePressed(MouseEvent e){viewport.requestFocusInWindow();if(uiInput.pointer(e,1))return;pointerDown=SwingUtilities.isLeftMouseButton(e);pointer(e);}public void mouseReleased(MouseEvent e){if(uiInput.pointer(e,2))return;pointerDown=false;pointer(e);}});
@@ -59,7 +69,7 @@ public final class RuntimeGameView extends JPanel {
         viewport.addFocusListener(new FocusAdapter(){public void focusLost(FocusEvent e){releaseInput();if(!e.isTemporary())uiInput.blur();}});
         viewport.addHierarchyListener(e->{if(!viewport.isShowing()){releaseInput();uiInput.blur();}});
     }
-    private void sizeGame(){int index=resolution.getSelectedIndex();int width=index==0?gameHost.getWidth():new int[]{0,640,1280,1920}[index],height=index==0?gameHost.getHeight():new int[]{0,360,720,1080}[index];viewport.setBounds(0,0,Math.max(1,width),Math.max(1,height));Dimension preferred=index==0?new Dimension(0,0):new Dimension(width,height);if(!gameHost.getPreferredSize().equals(preferred)){gameHost.setPreferredSize(preferred);gameHost.revalidate();}}
+    private void sizeGame(){int index=resolution.getSelectedIndex();int width=index==0?gameHost.getWidth():new int[]{0,640,1280,1920}[index],height=index==0?gameHost.getHeight():new int[]{0,360,720,1080}[index];viewport.setBounds(0,0,Math.max(1,width),Math.max(1,height));}
     private void pointer(MouseEvent event){if(!viewport.hasFocus()||!runtime.live())return;var world=viewport.pointer(event.getX(),event.getY());if(world.length>=2){pendingPointer=new Pointer(runtime.connection(),runtime.generation(),runtime.session(),world[0],world[1],pointerDown);sendPointer();}}
     public NativeViewport viewport(){return viewport;}
     private void invoke(String action,String... args){

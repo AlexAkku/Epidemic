@@ -153,6 +153,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_epidemic_u1_NativeViewport_frame(
                 const float offset_y = (size.y - 720.f * base) * .5f;
                 if (view.scene)
                     view.scene->Pump(*view.renderer);
+                if (view.game_ui)
+                    view.game_ui->Pump(*view.renderer);
                 view.renderer->Begin();
                 // Same native editor surface integration: remove gameplay letterboxing.
                 view.renderer->PushTransform(

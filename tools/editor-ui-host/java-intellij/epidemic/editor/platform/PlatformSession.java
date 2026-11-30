@@ -868,7 +868,9 @@ public final class PlatformSession implements Disposable {
         });runtimePoll.start();com.intellij.openapi.util.Disposer.register(this,()->runtimePoll.stop());
     }
     private CompletableFuture<Bridge.Reply> runtimeCommand(long connection,long generation,long session,String action,String[] arguments){
-        if(!ready()||!supports("runtime-session")||bridge.latest().runtime().connection()!=connection||bridge.latest().generation()!=generation)return CompletableFuture.failedFuture(new IOException("runtime.stale_view"));
+        // Focus loss queues input-reset/blur before the clicked control. Loading is
+        // transient, not a stale session; Bridge serializes and rechecks identity.
+        if(!opened||closing||!pendingDocumentCloses.isEmpty()||bridge==null||snapshot==null||service==Bridge.Service.Error||service==Bridge.Service.Unavailable||bridge.latest()==null||!bridge.latest().capabilities().contains("runtime-session")||bridge.latest().runtime().connection()!=connection||bridge.latest().generation()!=generation)return CompletableFuture.failedFuture(new IOException("runtime.stale_view"));
         if(action.equals("play")&&!allowScriptExecution())return CompletableFuture.failedFuture(new IOException("script.execution_cancelled"));
         var args=new ArrayList<String>();args.add(action);args.add(Long.toUnsignedString(session));args.addAll(Arrays.asList(arguments));
         if(action.equals("play")){CompletableFuture<Void> flush=CompletableFuture.completedFuture(null);for(var ui:uiViews.values())flush=flush.thenCompose(v->ui.commitDrafts());return flush.thenCompose(v->bridge.runtimeCommand(connection,generation,args));}
@@ -1982,7 +1984,10 @@ public final class PlatformSession implements Disposable {
                 if(failed!=null){failure(failed);return;}
                 try{
                     var state=running.runtime();if(state.phase()!=2||state.tick()<1||state.entities().stream().noneMatch(e->!e.sprite().isEmpty())||state.trace().stream().noneMatch(e->e.state().equals("ProjectileHit")))throw new IllegalStateException("Arena UI sample did not run native projectile/PNG pipeline: "+state.state());
-                    bridge.call(14).whenComplete((stopped,stopError)->edt(()->{if(stopError!=null){failure(stopError);return;}record("PASS F-II.5 production Arena action, source/PNG generation, native import and Prefab assignment, Graph/Wait/spawn/projectile/collision/Stop");smokeGameUi();}));
+                    // The button can run while focus-loss input-reset/blur reports Loading.
+                    // Keep the real native session and exercise the production UI command gate.
+                    service=Bridge.Service.Loading;var live=bridge.latest();
+                    runtimeCommand(live.runtime().connection(),live.generation(),live.runtime().session(),"stop",new String[0]).whenComplete((stopped,stopError)->edt(()->{if(stopError!=null){failure(stopError);return;}require(!stopped.runtime().live(),"Runtime Stop during transient Loading did not stop native session");record("PASS F-II.5 Arena and UI Runtime Stop accepted during transient Loading");smokeGameUi();}));
                 }catch(Exception failure){failure(failure);}
             })));
         }));
@@ -2038,21 +2043,31 @@ public final class PlatformSession implements Disposable {
         var flow=snapshot.documents().stream().filter(d->d.kind()==4).findFirst().orElseThrow();openDocument(flow);
         waitFor(()->ready()&&uiTool("ui.palette")!=null&&named(uiTool("ui.palette"),"ui.flow.add-screen")!=null,0,()->{
             require(named(uiTool("ui.palette"),"ui.flow.add-transition")!=null&&named(uiTool("ui.palette"),"ui.palette.tree")==null,"Flow palette still offers document widgets");
-            FileEditorManager.getInstance(project).closeFile(documents.get("ui.flow:"+Long.toUnsignedString(flow.id())));record("PASS UI Flow palette owns Screen/Transition creation; document widgets absent");next.run();
+            var designer=uiViews.values().stream().filter(ui->ui.identity().id()==flow.id()).findFirst().orElseThrow();var canvas=named(designer.component(),"ui.flow.canvas");
+            try{var model=epidemic.editor.GameUiModel.flow(bridge.latest().ui().model());var screen=model.screens().getLast();long revision=snapshot.revision();
+                for(int event:new int[]{MouseEvent.MOUSE_PRESSED,MouseEvent.MOUSE_RELEASED})canvas.dispatchEvent(new MouseEvent(canvas,event,System.currentTimeMillis(),0,(int)screen.x()+20,(int)screen.y()+20,1,false,MouseEvent.BUTTON1));
+                later(350,()->{require(snapshot.revision()==revision,"Selecting Flow screen changed native revision");FileEditorManager.getInstance(project).closeFile(documents.get("ui.flow:"+Long.toUnsignedString(flow.id())));record("PASS UI Flow palette and selection without authoring mutation");smokeGameFit(next);});
+            }catch(IOException error){throw new UncheckedIOException(error);}
         });
+    }
+    private void smokeGameFit(Runnable next){
+        var game=new epidemic.editor.RuntimeGameView((c,g,s,a,args)->CompletableFuture.failedFuture(new IOException("qualification has no runtime")));
+        var window=new JFrame("Owned Fit viewport regression");window.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);window.add(game);window.setSize(1100,750);window.setVisible(true);
+        later(300,()->{try{var canvas=game.viewport();var scroll=(JViewport)SwingUtilities.getAncestorOfClass(JViewport.class,canvas);require(scroll!=null&&canvas.getWidth()>400&&canvas.getHeight()>200&&canvas.getWidth()==scroll.getExtentSize().width&&canvas.getHeight()==scroll.getExtentSize().height,"Fit viewport did not fill its visible scroll extent");record("PASS Game Fit viewport native surface fills viewport");}finally{window.dispose();}next.run();});
     }
     private void smokeUiInspector(epidemic.editor.GameUiDesigner ui,Runnable next){
         var fonts=(JComboBox<?>)named(ui.inspector(),"ui.choice.Font (TTF / OTF)");require(fonts!=null&&fonts.getItemCount()>1,"Button font picker missing");
         var font=(Bridge.Asset)fonts.getItemAt(1);fonts.setSelectedIndex(1);
         waitFor(()->ready()&&smokeUiModel(bridge.latest().ui().model()).widgets().getLast().get("font").equals(Long.toUnsignedString(font.id())),0,()->{
             var current=(JComboBox<?>)named(ui.inspector(),"ui.choice.Font (TTF / OTF)");require(current.getSelectedItem() instanceof Bridge.Asset asset&&asset.id()==font.id(),"Font picker reset to Choose");
-            var images=(JComboBox<?>)named(ui.inspector(),"ui.choice.Image");require(images!=null&&images.getItemCount()>1,"Button image picker missing");var image=(Bridge.Asset)images.getItemAt(1);images.setSelectedIndex(1);
+            var images=(JComboBox<?>)named(ui.inspector(),"ui.choice.Image");require(images!=null&&images.getItemCount()>1,"Button image picker missing");var image=bridge.latest().snapshot().assets().stream().filter(a->a.path().equals("Content/f1-import.png")&&!a.trashed()).findFirst().orElseThrow();images.setSelectedItem(image);
             waitFor(()->ready()&&smokeUiModel(bridge.latest().ui().model()).widgets().getLast().get("image").equals(Long.toUnsignedString(image.id())),0,()->{
                 var chosen=(JComboBox<?>)named(ui.inspector(),"ui.choice.Image");require(chosen.getSelectedItem() instanceof Bridge.Asset asset&&asset.id()==image.id(),"Image picker reset to Choose");
                 var tree=(JTree)named(ui.hierarchy(),"ui.hierarchy");var root=(javax.swing.tree.DefaultMutableTreeNode)tree.getModel().getRoot();var canvas=(javax.swing.tree.DefaultMutableTreeNode)root.getFirstChild();var button=(javax.swing.tree.DefaultMutableTreeNode)canvas.getLastChild();
                 tree.setSelectionPath(new javax.swing.tree.TreePath(canvas.getPath()));require(named(ui.inspector(),"ui.choice.Font (TTF / OTF)")==null&&named(ui.inspector(),"ui.field.text")==null&&named(ui.inspector(),"ui.choice.OnClick / OnChange")==null,"Canvas exposes Button fields");
                 tree.setSelectionPath(new javax.swing.tree.TreePath(button.getPath()));var fold=(JToggleButton)named(ui.inspector(),"section.Layout / anchors");fold.doClick();tree.setSelectionPath(new javax.swing.tree.TreePath(canvas.getPath()));tree.setSelectionPath(new javax.swing.tree.TreePath(button.getPath()));require(!((JToggleButton)named(ui.inspector(),"section.Layout / anchors")).isSelected(),"Collapsed section state lost");((JToggleButton)named(ui.inspector(),"section.Layout / anchors")).doClick();
-                record("PASS typed UI Inspector: Canvas/controls differ; native Font/Image pickers retain assignments; section collapse survives selection");next.run();
+                final int expected;try{int source=ImageIO.read(Path.of(snapshot.path()).getParent().resolve(image.path()).toFile()).getRGB(0,0);int tint=(int)Long.parseUnsignedLong(smokeUiModel(bridge.latest().ui().model()).widgets().getLast().get("foreground"));expected=(((source>>16)&255)*((tint>>16)&255)/255<<16)|(((source>>8)&255)*((tint>>8)&255)/255<<8)|((source&255)*(tint&255)/255);}catch(IOException error){throw new UncheckedIOException(error);}
+                waitFor(()->{try{ui.viewport().draw();Path capture=output.resolve("fiii-button-image.png");ui.viewport().captureTo(capture.toString());var pixels=ImageIO.read(capture.toFile());for(int y=0;y<pixels.getHeight();y++)for(int x=0;x<pixels.getWidth();x++)if((pixels.getRGB(x,y)&0xffffff)==expected)return true;return false;}catch(IOException error){throw new UncheckedIOException(error);}},0,()->{record("PASS typed UI Inspector: assignments/collapse and actual native Button texture GPU pixels");next.run();});
             });
         });
     }

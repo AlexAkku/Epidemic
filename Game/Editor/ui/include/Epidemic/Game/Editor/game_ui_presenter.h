@@ -17,6 +17,8 @@ class GameUiPresenter final {
     GameUiPresenter(const GameUiPresenter &) = delete;
     GameUiPresenter &operator=(const GameUiPresenter &) = delete;
     void Set(std::filesystem::path root, composition::ui::Frame frame);
+    // Upload completed resources before Renderer::Begin starts command recording.
+    void Pump(runtime::presentation::Renderer &);
     void Draw(runtime::presentation::Renderer &, float width, float height);
     [[nodiscard]] std::uint64_t Pick(double x, double y, double width, double height,
                                      bool decorative = false) const;
