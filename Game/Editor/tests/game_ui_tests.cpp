@@ -385,6 +385,65 @@ void Persistence(const std::filesystem::path &path, bool read) {
     Check(!project->IsDirty(), "Play modified authoring");
 }
 
+// Exercise the real native Graph-to-Flow route, not a direct Session::Signal.
+void GraphSignalRoundtrip(const std::filesystem::path &path) {
+    ex::Schema schema;
+    auto definition = ex::Arena(schema);
+    auto &graph = std::get<rt::graph::GraphDefinition>(definition.documents.back().data);
+    auto start = graph.nodes.front();
+    auto signal = *std::find_if(graph.nodes.begin(), graph.nodes.end(),
+                                [](const auto &n) { return n.name == "Spawn"; });
+    signal.type_id = ex::Id("gameplay.ui.signal.v1");
+    for (auto &port : signal.ports)
+        if (port.name == "argument")
+            port.default_value = std::bit_cast<std::int64_t>(ex::Id("qa.graph.signal").Raw());
+    graph.nodes = {start, signal};
+    graph.connections = {{ex::Id("qa.signal.edge"), ex::Id("Start.next"), ex::Id("Spawn.in")}};
+    auto project = Take(ed::EditorProject::Create(path.parent_path() / "ui-graph-signal.epidemic",
+                                                  std::move(definition), schema.View()));
+    std::uint64_t identity = 30000;
+    auto generated = ex::UiStarter(*project->Snapshot(), [&] { return ++identity; });
+    Take(project->Execute({project->Revision(), generated.first}));
+    const auto flow_document = std::find_if(project->Snapshot()->definition.documents.begin(),
+                                             project->Snapshot()->definition.documents.end(),
+                                             [](const auto &d) { return d.name == "UI/GameFlow"; });
+    auto flow = std::get<u::Flow>(flow_document->data);
+    const auto hud = std::find_if(flow.screens.begin(), flow.screens.end(),
+                                   [](const auto &screen) { return screen.name == "HUD"; });
+    const auto pause = std::find_if(flow.screens.begin(), flow.screens.end(),
+                                     [](const auto &screen) { return screen.name == "Pause"; });
+    flow.transitions.push_back({++identity, hud->id, pause->id, 0, "qa.graph.signal", "",
+                                u::Action::Overlay, 0});
+    Take(project->Execute({project->Revision(),
+                           {ed::ReplaceUiFlow{flow_document->id, std::move(flow)}}}));
+    Take(project->Save());
+    auto play = Take(project->Play(ex::Options(schema)));
+    auto frame = Take(play->UiFrame());
+    const auto button = std::find_if(frame.nodes.begin(), frame.nodes.end(),
+                                      [](const auto &n) { return n.text == "Начать"; });
+    Check(button != frame.nodes.end(), "Signal test main menu missing");
+    u::Input input;
+    input.x = button->bounds.x + 10;
+    input.y = button->bounds.y + 10;
+    input.type = u::Input::Type::Down;
+    input.sequence = 1;
+    Take(play->UiInput(input));
+    input.type = u::Input::Type::Up;
+    input.sequence = 2;
+    Take(play->UiInput(input));
+    Check(!play->UiModal(), "Signal test did not leave menu");
+    Check(Take(play->Send(rt::SceneNodeId{1}, {ex::Id("Start.event"), 0})) > 0,
+          "Signal test did not activate the attached Prefab Graph");
+    for (int tick = 0; tick < 60 && !play->UiModal(); ++tick)
+        Take(play->Tick({1}));
+    frame = Take(play->UiFrame());
+    Check(play->UiModal() && std::any_of(frame.nodes.begin(), frame.nodes.end(),
+                                         [](const auto &n) { return n.text == "Продолжить"; }),
+          "Native Send UI Signal Graph operation did not open Pause overlay");
+    Take(play->Stop());
+    Check(!project->IsDirty(), "Graph UI Signal changed authoring");
+}
+
 int main(int argc, char **argv) {
     try {
         Check(argc == 3, "write|read path");
@@ -394,6 +453,7 @@ int main(int argc, char **argv) {
             Interaction();
             BoundInput();
             Purchase(path);
+            GraphSignalRoundtrip(path);
             Persistence(path, false);
         } else
             Persistence(path, true);

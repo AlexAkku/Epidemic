@@ -780,12 +780,12 @@ public final class PlatformSession implements Disposable {
     private boolean allowScriptExecution(){
         return snapshot==null||snapshot.graphs().stream().flatMap(g->g.catalogue().stream()).noneMatch(t->t.category().equals("C#"))||scripts.trustExecution();
     }
+    private boolean playbackAvailable(String capability){return opened&&!closing&&pendingDocumentCloses.isEmpty()&&bridge!=null&&snapshot!=null&&service!=Bridge.Service.Error&&service!=Bridge.Service.Unavailable&&bridge.latest()!=null&&bridge.latest().capabilities().contains(capability);}
     private void playback(boolean play){
-        if(!supports(play?"play":"stop")||(play&&!allowScriptExecution()))return;
-        if(play){CompletableFuture<Void> flush=CompletableFuture.completedFuture(null);for(var ui:uiViews.values())flush=flush.thenCompose(v->ui.commitDrafts());flush.whenComplete((v,e)->edt(()->{if(e!=null)documentFailure(e);else features.dispatch(playFeature,true,()->command(13));}));}
-        else features.dispatch(playFeature,true,()->command(14));
+        if(!playbackAvailable(play?"play":"stop"))return;
+        var current=bridge.latest();features.dispatch(playFeature,true,()->runtimeCommand(current.runtime().connection(),current.generation(),current.runtime().session(),play?"play":"stop",new String[0]).whenComplete((reply,error)->{if(error!=null)edt(()->documentFailure(error));}));
     }
-    private void togglePlayback(){if(supports("play")&&supports("stop"))playback(!snapshot.playing());}
+    private void togglePlayback(){if(playbackAvailable("play")&&playbackAvailable("stop"))playback(!snapshot.playing());}
     private void cloneProject(){
         if(!canClone())return;
         Bridge participant=bridge;long generation=participant.latest().generation(),revision=snapshot.revision();
@@ -1138,9 +1138,9 @@ public final class PlatformSession implements Disposable {
         saveAllAction=action("Save All",()->saveProject().whenComplete((r,e)->{if(e!=null)edt(()->documentFailure(e));}),()->opened&&!closing&&service!=Bridge.Service.Error);
         undoAction=action("Undo",()->command(7),()->ready()&&snapshot.canUndo()&&!editableTextFocus());
         redoAction=action("Redo",()->command(8),()->ready()&&snapshot.canRedo()&&!editableTextFocus());
-        playAction=action("Play",()->playback(true),()->supports("play")&&supports("stop")&&!snapshot.playing());
-        stopAction=action("Stop",()->playback(false),()->supports("stop")&&snapshot.playing());
-        playToggleAction=action("Play / Stop",this::togglePlayback,()->supports("play")&&supports("stop"));
+        playAction=action("Play",()->playback(true),()->playbackAvailable("play")&&playbackAvailable("stop")&&!snapshot.playing());
+        stopAction=action("Stop",()->playback(false),()->playbackAvailable("stop")&&snapshot.playing());
+        playToggleAction=action("Play / Stop",this::togglePlayback,()->playbackAvailable("play")&&playbackAvailable("stop"));
         playAction.getTemplatePresentation().setDescription("Start the native Runtime session and live Game View.");
         sub.get("File").add(saveAction);sub.get("File").add(saveAllAction);sub.get("File").add(action("Clone Saved Project…",this::cloneProject,this::canClone));sub.get("File").add(action("Close Project",()->close(false),()->opened));
         for(int kind=0;kind<3;kind++){
@@ -1987,7 +1987,7 @@ public final class PlatformSession implements Disposable {
                     // The button can run while focus-loss input-reset/blur reports Loading.
                     // Keep the real native session and exercise the production UI command gate.
                     service=Bridge.Service.Loading;var live=bridge.latest();
-                    runtimeCommand(live.runtime().connection(),live.generation(),live.runtime().session(),"stop",new String[0]).whenComplete((stopped,stopError)->edt(()->{if(stopError!=null){failure(stopError);return;}require(!stopped.runtime().live(),"Runtime Stop during transient Loading did not stop native session");record("PASS F-II.5 Arena and UI Runtime Stop accepted during transient Loading");smokeGameUi();}));
+                    runtimeCommand(live.runtime().connection(),live.generation(),live.runtime().session(),"stop",new String[0]).whenComplete((stopped,stopError)->edt(()->{if(stopError!=null){failure(stopError);return;}require(!stopped.runtime().live(),"Runtime Stop during transient Loading did not stop native session");record("PASS F-II.5 Arena and UI Runtime Stop accepted during transient Loading");service=Bridge.Service.Loading;playback(true);waitFor(()->snapshot.playing(),0,()->{service=Bridge.Service.Loading;playback(false);waitFor(()->!snapshot.playing()&&ready(),0,()->{record("PASS main toolbar Play/Stop during focus-loss Loading uses native runtime queue");smokeGameUi();});});}));
                 }catch(Exception failure){failure(failure);}
             })));
         }));
@@ -2067,9 +2067,16 @@ public final class PlatformSession implements Disposable {
                 tree.setSelectionPath(new javax.swing.tree.TreePath(canvas.getPath()));require(named(ui.inspector(),"ui.choice.Font (TTF / OTF)")==null&&named(ui.inspector(),"ui.field.text")==null&&named(ui.inspector(),"ui.choice.OnClick / OnChange")==null,"Canvas exposes Button fields");
                 tree.setSelectionPath(new javax.swing.tree.TreePath(button.getPath()));var fold=(JToggleButton)named(ui.inspector(),"section.Layout / anchors");fold.doClick();tree.setSelectionPath(new javax.swing.tree.TreePath(canvas.getPath()));tree.setSelectionPath(new javax.swing.tree.TreePath(button.getPath()));require(!((JToggleButton)named(ui.inspector(),"section.Layout / anchors")).isSelected(),"Collapsed section state lost");((JToggleButton)named(ui.inspector(),"section.Layout / anchors")).doClick();
                 final int expected;try{int source=ImageIO.read(Path.of(snapshot.path()).getParent().resolve(image.path()).toFile()).getRGB(0,0);int tint=(int)Long.parseUnsignedLong(smokeUiModel(bridge.latest().ui().model()).widgets().getLast().get("foreground"));expected=(((source>>16)&255)*((tint>>16)&255)/255<<16)|(((source>>8)&255)*((tint>>8)&255)/255<<8)|((source&255)*(tint&255)/255);}catch(IOException error){throw new UncheckedIOException(error);}
-                waitFor(()->{try{ui.viewport().draw();Path capture=output.resolve("fiii-button-image.png");ui.viewport().captureTo(capture.toString());var pixels=ImageIO.read(capture.toFile());for(int y=0;y<pixels.getHeight();y++)for(int x=0;x<pixels.getWidth();x++)if((pixels.getRGB(x,y)&0xffffff)==expected)return true;return false;}catch(IOException error){throw new UncheckedIOException(error);}},0,()->{record("PASS typed UI Inspector: assignments/collapse and actual native Button texture GPU pixels");next.run();});
+                waitFor(()->{try{ui.viewport().draw();Path capture=output.resolve("fiii-button-image.png");ui.viewport().captureTo(capture.toString());var pixels=ImageIO.read(capture.toFile());for(int y=0;y<pixels.getHeight();y++)for(int x=0;x<pixels.getWidth();x++)if((pixels.getRGB(x,y)&0xffffff)==expected)return true;return false;}catch(IOException error){throw new UncheckedIOException(error);}},0,()->{record("PASS typed UI Inspector: assignments/collapse and actual native Button texture GPU pixels");smokeUiStyleAssets(ui,font,image,next);});
             });
         });
+    }
+    private void smokeUiStyleAssets(epidemic.editor.GameUiDesigner ui,Bridge.Asset font,Bridge.Asset image,Runnable next){
+        String doc=Long.toUnsignedString(ui.identity().id()),widget=Long.toUnsignedString(smokeUiModel(bridge.latest().ui().model()).widgets().getLast().id());
+        bridge.call(44,"style-add",doc,"Inherited QA assets").thenCompose(created->{String style=Long.toUnsignedString(smokeUiModel(created.ui().model()).styles().getLast().id());return bridge.call(44,"style-set",doc,style,"font",Long.toUnsignedString(font.id())).thenCompose(r->bridge.call(44,"style-set",doc,style,"image",Long.toUnsignedString(image.id()))).thenCompose(r->bridge.call(44,"properties",doc,widget,"style "+style+" styleOverride 0 font 0 image 0"));}).whenComplete((reply,error)->edt(()->{
+            if(error!=null){failure(error);return;}
+            waitFor(()->ready()&&smokeUiModel(bridge.latest().ui().model()).widgets().getLast().get("font").equals("0")&&((JComboBox<?>)named(ui.inspector(),"ui.choice.Font (TTF / OTF)")).getSelectedItem() instanceof Bridge.Asset selected&&selected.id()==font.id(),0,()->{var chosen=((JComboBox<?>)named(ui.inspector(),"ui.choice.Image")).getSelectedItem();require(chosen instanceof Bridge.Asset selected&&selected.id()==image.id(),"Inherited native image reset to Choose");record("PASS shared Style effective native Font/Image pickers with explicit local assets cleared");next.run();});
+        }));
     }
     private void smokeUiPalette(epidemic.editor.GameUiDesigner ui,Runnable next){
         open("ui.palette");var tree=(JTree)named(ui.palette(),"ui.palette.tree");require(tree!=null,"UI Document palette tree missing");
@@ -2083,7 +2090,15 @@ public final class PlatformSession implements Disposable {
         var model=smokeUiModel(bridge.latest().ui().model());
         var selected=model.widgets().getLast();
         var field=(JTextField)named(ui.inspector(),"ui.field.width");
-        require(field!=null,"UI width editor missing");field.setText("invalid");require(ui.hasDrafts(),"UI draft was not recorded");
+        require(field!=null,"UI width editor missing");open("ui.inspector");field.requestFocusInWindow();
+        waitFor(field::hasFocus,0,()->smokeUiEscapeDraft(ui,field,selected.get("width"),()->smokeUiDeleteDraft(ui,model,selected,field,next)));
+    }
+    private void smokeUiEscapeDraft(epidemic.editor.GameUiDesigner ui,JTextField field,String saved,Runnable next){
+        require(field.hasFocus(),"Width field must retain focus for Escape regression");field.setText("invalid");
+        ui.commitDrafts().whenComplete((ignored,error)->edt(()->{require(error!=null&&ui.hasDrafts(),"Invalid width did not reject Save");later(100,()->{field.getActionMap().get("ui.revert").actionPerformed(new java.awt.event.ActionEvent(field,0,"Escape"));require(field.hasFocus()&&field.getText().equals(saved)&&!ui.hasDrafts(),"Escape failed to restore focused invalid UI field");require(field.getBorder().equals(UIManager.getBorder("TextField.border")),"Escape retained error border");record("PASS UI invalid Save / focused Escape restores native value, clean draft and field border");next.run();});}));
+    }
+    private void smokeUiDeleteDraft(epidemic.editor.GameUiDesigner ui,epidemic.editor.GameUiModel.Document model,epidemic.editor.GameUiModel.Widget selected,JTextField field,Runnable next){
+        field.setText("invalid");require(ui.hasDrafts(),"UI draft was not recorded");
         open("ui.hierarchy");var tree=(JTree)named(ui.hierarchy(),"ui.hierarchy");require(tree!=null,"UI hierarchy missing");tree.requestFocusInWindow();
         later(100,()->{
             tree.getActionMap().get("delete").actionPerformed(new java.awt.event.ActionEvent(tree,0,"delete"));

@@ -28,7 +28,7 @@ public final class GameUiModel {
     public record Screen(long id,long document,String name,double x,double y,boolean modal){public String toString(){return name;}}
     public record Transition(long id,long source,long target,long widget,String event,String predicate,int action,long placement){public String toString(){return event+" → "+ACTIONS[action];}}
     public record Flow(long id,long entry,List<Screen> screens,List<Transition> transitions){public Flow{screens=List.copyOf(screens);transitions=List.copyOf(transitions);}}
-    public record DrawNode(long document,long widget,int kind,double x,double y,double width,double height,String text,boolean focused,boolean blocks){ }
+    public record DrawNode(long document,long widget,int kind,double x,double y,double width,double height,String text,boolean focused,boolean blocks,long image,long font){ }
     public record Frame(long session,long tick,double width,double height,boolean mock,boolean partial,List<DrawNode> nodes){public Frame{nodes=List.copyOf(nodes);}}
     public static Document document(String encoded)throws IOException {
         var in=new Tokens(encoded);in.tag("EPUI-DOCUMENT");in.version();long id=in.id(),root=in.id();double width=in.number(),height=in.number(),safe=in.number();
@@ -42,7 +42,7 @@ public final class GameUiModel {
     }
     public static Frame frame(String encoded)throws IOException {
         var in=new Tokens(encoded);in.tag("EPUI-DRAW");in.version();long session=in.id(),tick=in.id();in.id();double width=in.number(),height=in.number();boolean mock=in.bool(),partial=in.bool();var nodes=new ArrayList<DrawNode>();
-        for(int n=in.count(4096);n>0;--n){var f=in.fields(49);nodes.add(new DrawNode(unsigned(f.get(0)),unsigned(f.get(1)),Integer.parseInt(f.get(2)),number(f.get(3)),number(f.get(4)),number(f.get(5)),number(f.get(6)),f.get(27),f.get(38).equals("1"),f.get(44).equals("1")));}
+        for(int n=in.count(4096);n>0;--n){var f=in.fields(49);nodes.add(new DrawNode(unsigned(f.get(0)),unsigned(f.get(1)),Integer.parseInt(f.get(2)),number(f.get(3)),number(f.get(4)),number(f.get(5)),number(f.get(6)),f.get(27),f.get(38).equals("1"),f.get(44).equals("1"),unsigned(f.get(29)),unsigned(f.get(31))));}
         for(int n=in.count(1024);n>0;--n)in.fields(8);in.end();return new Frame(session,tick,width,height,mock,partial,nodes);
     }
     public static long unsigned(String text){return Long.parseUnsignedLong(text);}

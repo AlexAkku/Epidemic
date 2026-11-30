@@ -1,39 +1,45 @@
-# F-III.1 — оставшиеся ручные проверки
+# F-III.1 — оставшиеся проверки
 
-## Статус на 30 ноября 2026
+30 ноября 2026. **F-III.1-GATE: AWAITING MANUAL ACCEPTANCE. F-III.2 не начат.** Результаты кода, AUTO и Computer Use разделены в [отчёте](FIII1_REPORT.md).
 
-Принятые **1, 2, 4, 5, 7, 8** не повторять. Заявленный дефект пункта **6** устранён: назначенная Button текстура реально видна через Computer Use. Это не заменяет более широкие style/atlas проверки пункта 9.
+Принятые владельцем **1, 2, 4, 5, 7, 8** не повторять. Дефект **6** исправлен и CU PASS. Действия ниже относятся только к оставшимся подчастям; исходные номера сохранены в справочнике после активного списка.
 
-Короткий целевой CU-прогон подтвердил Fit viewport, Input Enter/Escape, Flow click без dirty, верхний hit-test при перекрытии и Undo. Внутренняя Stop прошла финальный retest после Input focus и во время Running; HUD image загружается. Между прогонами Computer Use прекращается. Полная текущая сводка: [отчёт](FIII1_REPORT.md).
+| Пункты | Подтверждено | Остаток |
+| --- | --- | --- |
+| 3 | CU PASS: authoring, selection/drag/Undo, modal/document, Save/reopen, Use for Play | Нет отдельного остатка базового сценария; комбинация 24 отдельно |
+| 9 | CU PASS: кириллица/align/overflow/fontSize, Contain/Fill/Stretch, alpha PNG | Node opacity визуально (native DTO 0.5/0 AUTO PASS); Region/Nine Slice с атласом |
+| 10, 22 | CU: общий Style, local override, shared mutation; AUTO: другой процесс 32/54, reusable HUD/Pause + Undo/Save/Open с HUD bindings | Визуальный combined reusable workflow; полный сценарий 22 |
+| 11 | CU: invalid Save/Cancel/Discard/Save-close; SDK: focused Escape/error border | Два одновременно dirty UI Document |
+| 12 | AUTO: bounded OnEnter cycle и invalid ButtonClick reference; CU: warning dead-end | GUI удалённая ссылка UI Document и её восстановление |
+| 13–17 | Базовый маршрут пройден ранее; AUTO: native Event/tick/modal/Step/authoring isolation, purchase/insufficient/cooldown | GUI сравнение HUD/Inspector, отдельный blocked-space отказ и partial breakpoint |
+| 18 | CU: Input/Checkbox/Dropdown, Shift+Tab, Slider clamp/release/step, Scroll clipping | Реальный IME; удержание gameplay input при смене окна |
+| 19, 23 | AUTO: настоящий Graph Send UI Signal → Pause; C# Health 100→86 → native UI Text = Runtime Inspector; неверный Two-way атомарно отвергнут | GUI Graph/C# Event route picker; новый экран + Signal + modal одним маршрутом |
+| 20, 24 | SDK: independent HWND/reopen/lifecycle; CU: Flow selection/drag/Undo | Физический вынос/переключение документа и Escape во время удерживаемого drag; DPI/монитор |
+| 21 | Новый процесс сохранил UI/Style/PNG, runtime controls reset | Полный MainMenu→HUD→Pause→Resume→Stop новым процессом |
 
-| Пункты | Текущий статус |
-| --- | --- |
-| 1, 2, 4, 5, 7, 8 | PASS владельца; повтор не нужен |
-| 6 | Заявленный дефект изображения исправлен и CU PASS |
-| 3 | PARTIAL: Flow authoring, Save/reopen, selection/drag/Undo; modal/document/Use требуют завершения |
-| 9 | PARTIAL: кириллица/изображение; расширенные fit/style/atlas ещё не квалифицированы |
-| 12 | PARTIAL: предупреждения есть; missing-reference/cycle NOT RUN |
-| 13–17 | PARTIAL: базовый native runtime маршрут ранее пройден, детали в отчёте |
-| 18 | PARTIAL: Enter commit/Escape CU PASS; Slider/Scroll/IME и часть клавиатуры NOT RUN |
-| 10, 11, 19, 20 | NOT RUN целиком |
-| 21 | PARTIAL: копия открыта новым процессом с сохранёнными данными; полный маршрут NOT RUN |
-| 22–24 | Новые сочетания функций, NOT RUN |
-
-F-III.1-GATE: **AWAITING MANUAL ACCEPTANCE**. F-III.2 не начат. Нумерация сохранена для сопоставления ответов; принятые пункты ниже оставлены как справочник, не как требование повторного прогона.
-
-Обновлено 29 ноября 2026 после замечаний владельца. Старые подтверждённые пункты удалены из активного списка: запуск/проекты/внешние файлы, Graph Save и базовое authoring, создание виджетов, Move/Resize, pivot и profiles уже проверены. Последовательное получение урона принято владельцем как ограничение; проверять одновременность пяти Entity снова не требуется. Контракт: [FIII_DATA_ADR](FIII_DATA_ADR.md).
-
-F-III.1-GATE: **AWAITING MANUAL ACCEPTANCE**. F-III.2 не начат. Нумерация ниже сохранена; актуальные статусы указаны выше. Непройденные части не считаются PASS.
-
-## Сборка и подготовка
-
-Финальный EXE: standalone Release / полный SDK smoke PASS (284.24 s), адресный Computer Use retest PASS:
+## Сборка и копия
 
 ```powershell
-& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\7e85356fa5d249b49a99c27e661d2db8\EpidemicEditor\EpidemicEditor.exe'
+& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\1fa41966a60d4d1abc320844c071cffc\EpidemicEditor\EpidemicEditor.exe'
 ```
 
-Подробности сборки — в [отчёте](FIII1_REPORT.md). Старый ярлык может запускать другой образ. Скопируйте целиком `Samples/FIII_2D_Production_Demo`, включая `.epidemic`, в отдельную папку. Откройте `Project.epidemicproj` копии и разверните окно. Эталон не редактировать. Для другого проекта потребуются Project → Create F-II Arena Sample и Create Game UI Starter; повторное создание в готовом проекте должно отказать.
+Standalone Release / полный SDK smoke PASS, 305.52 s. Скопируйте целиком `Samples/FIII_2D_Production_Demo`, включая `.epidemic`, в отдельную папку, откройте её `Project.epidemicproj`, разверните окно. Для runtime выберите штатный `UI/GameFlow` → Use for Play → Save. Собственные QA Flow могли назначать другой entry. Эталон не редактировать.
+
+## Активный остаток — не повторять уже пройденные части
+
+1. **9: opacity и атлас.** Image с цветной PNG: opacity=1, затем 0.5 — должна просвечивать подложка; 0 — изображение исчезает, Undo возвращает. Это отдельное свойство, не alpha исходного PNG. Для Region/Nine Slice выберите реальный atlas region с подходящими границами, измените размер Image: углы сохраняют форму, центр растягивается. При отсутствии такого fixture честно отметьте NOT RUN.
+2. **10/22: reusable persistence.** В `UI/HealthBar` выберите именно дочерний Progress Bar `HealthBar`, на который ссылаются HUD/Pause, а не Canvas. Измените foreground, сравните обе копии; их собственные bindings Health/maximum должны остаться. Native projection, Undo и Save/Open с points/maximum bindings уже прошли AUTO; здесь проверяется визуальный пользовательский маршрут. Undo/Redo, Save All, закройте и запустите другим процессом. В HUD/Pause сохранены новый вид и ссылки; в Game полоса читает runtime Health. Общий Style и local override уже проверены, повтор не нужен, если не объединяете их с изображением в сценарий 22.
+3. **11: два dirty документа.** В UI/HUD измените одну подпись, не сохраняйте. В UI/Pause измените другую, закройте только Pause → Discard Document. HUD должен остаться dirty с новой подписью; Pause после reopen содержит старую. Save All, перезапуск: сохранена только правка HUD. Отказ invalid Save и три одиночных close-варианта повторять не нужно.
+4. **12: missing reference.** В отдельной копии создайте UI Document и Screen, ссылающийся на него. Попробуйте удалить документ через Explorer: нужен явный отказ с reason либо missing-reference diagnostic. Восстановите через Undo/Restore или переназначьте Screen; диагностика исчезает после исправления. Не удаляйте единственную копию рабочих UI. OnEnter cycle уже покрыт native тестом, повтор не обязателен.
+5. **14–17, 21: остаток runtime одним маршрутом.** Новым процессом Play → MainMenu → «Начать». Откройте Runtime Inspector для Player: после «Получить урон · 7» и «Получить 25» HUD и Inspector должны согласованно показать изменения ровно один раз. Покупка на занятом месте должна дать отказ без списания/создания; на свободном — успех. Для partial установите breakpoint на исполняемый Graph node, дождитесь остановки: UI остаётся последней committed публикацией, debugger может показывать partial tick; снимите breakpoint. Pause → Resume → Stop. Авторские Health/Money остаются исходными. Базовый внешний вид меню и уже принятый порядок независимых Entity повторять не нужно.
+6. **18/20/24: физический input/window.** В Game удерживайте WASD, переключитесь на другое окно и отпустите там; возврат не оставляет движение/кнопку зажатыми. Для IME используйте установленный метод с composition/commit/cancel; обычная вставка кириллицы его не заменяет. Вынесите UI Document/Flow в отдельное окно, переключите UI/Graph/Game: Palette/Inspector следуют активному документу, чужого viewport поверх окон нет. На Flow начните drag Screen и нажмите Escape до отпускания мыши: координаты/revision не меняются. Закройте отделённое окно, reopen. DPI 100/150% и другой монитор проверять только при реальной возможности, иначе NOT RUN. API Computer Use не позволяет выполнить endpoint вне текущего окна или клавишу во время удержания drag, поэтому эти действия пока не квалифицированы физически.
+7. **19/23: GUI event route и combined Signal.** После Build & Register реально прикреплённого managed компонента выберите на Button Graph/C# Event, существующий route и Live Entity scope; в Play один клик должен вызвать один ожидаемый эффект. Затем собственный Screen с Button/Input и Signal transition с уникальным именем: реально исполняемый native Graph → Send UI Signal с тем же именем открывает именно этот экран. Enter подтверждает Input, дополнительный символ + Escape возвращает подтверждённое; modal Pause блокирует нижнюю кнопку, Resume не повторяет эффект. Native Graph Signal, managed read и несовместимый Two-way уже прошли AUTO; здесь проверяется целиком пользовательский маршрут настройки.
+
+Сообщите номера подчастей и PASS/NOT RUN либо действие и фактический результат. Ни одна непроверенная среда не превращается в PASS по успешному SDK smoke.
+
+## Справочник исходной нумерации
+
+Ниже сохранены исходные действия для сопоставления прежних ответов. Это **не** активный повторный полный прогон; актуален только остаток выше.
 
 ## Проверка исправлений
 
@@ -64,7 +70,7 @@ F-III.1-GATE: **AWAITING MANUAL ACCEPTANCE**. F-III.2 не начат. Нуме�
 
 ## Три дополнительных сквозных сценария
 
-Это новые сочетания функций, а не требование повторить уже принятые пункты. Выполнять на копии после получения проверенной новой сборки; пока NOT RUN.
+Это сочетания функций. Выполненные подчасти и оставшийся end-to-end маршрут перечислены в таблице и активном остатке выше; общего PASS пока нет.
 
 22. **Общий Style → локальный override → новый процесс.** В отдельном UI Document добавьте два Button, назначьте им один Style. Измените общий fontSize/background: оба должны обновиться. Одному задайте явный fontSize; снова измените общий — локальное поле первого сохраняется, второй наследует новое. Назначьте изображение, Save All, завершите редактор и откройте копию новым процессом. Ожидаются прежние ссылки/override и реально видимая текстура, а не только имя в picker.
 23. **Собственный экран → Signal → modal input.** Создайте UI Document с Button/Input и Screen в копии Flow. Создайте Signal transition с уникальным именем и отправьте его из реально исполняемого native Graph через Send UI Signal. Use for Play, Save, Play. Должен открыться именно новый экран. В Input введите текст, Enter, добавьте символ и Escape: остаётся подтверждённый текст. Откройте modal Pause — нижняя кнопка не должна менять runtime-поле. Resume возвращает тот же экран без повторного эффекта.
