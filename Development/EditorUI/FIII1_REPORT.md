@@ -31,6 +31,16 @@
 - Следующий Play: session 2, tick 0, Inspector points=100/currency=0. Предыдущие runtime 93/35 не перенесены. Stop снова даёт entities=0. Прямая authoring isolation остаётся дополнительно покрыта native тестом предыдущего батча.
 - Partial breakpoint, физический blur с удерживаемой клавишей и остальные NOT RUN не затронуты.
 
+## Завершённый блок B3 — reusable authoring → live UI
+
+База `878076c`, тот же образ и QA-копия. **B3 CU PASS** для reusable workflow пункта 10; combined Style/image сценарий 22 отдельно не закрыт. Продуктовых дефектов не найдено, код не менялся.
+
+- В настоящем source Progress Bar HealthBar изменён foreground #FF85C88A→#FFFF00FF. В UI/HUD и UI/Pause сразу виден magenta цвет. Корневой Canvas не редактировался.
+- Undo возвращает source к зелёному, Redo — к magenta. Save → закрытие source FileEditor → reopen сохраняет magenta и clean state.
+- Live session 3: HUD рисует magenta HealthBar, после damage значение и заполнение меняются 100→93; Runtime Inspector points=93. Pause рисует такой же новый цвет, но собственное значение 100.
+- Значение Pause=100 ожидаемо: исходный UiStarter намеренно задаёт экземпляру Maximum Health binding maximum/maximum, HUD — points/maximum (`Game/Editor/example/ui_sample.h`). Это подтверждает независимые instance bindings, а не зависший Health.
+- Stop завершает session, entities=0. Save/Open reusable другим backend процессом уже AUTO PASS в предыдущем батче; полный новый GUI процесс для B3 повторно не запускался.
+
 ## Проверки кода
 
 - Standalone Release / полный SDK smoke: **PASS, 291.13 s**, образ `8b25f28a5c77487bb3816bb25490185f`. Включает регрессии focused invalid Save/Escape, inherited native Font/Image, верхние Play/Stop во время Loading; GPU pixels, Fit и Flow no-dirty. Также 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned CEF после завершения.
@@ -57,7 +67,7 @@
 
 ## Что ещё не принято
 
-Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; визуальный combined reusable workflow с bindings; GUI missing-reference и event route picker; сравнение runtime HUD/Inspector и отдельные отказы покупки/partial breakpoint; физический input/window/DPI; сочетания 22–24. Эти части не объявлены PASS.
+Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; GUI missing-reference и event route picker; сравнение runtime HUD/Inspector и отдельные отказы покупки/partial breakpoint; физический input/window/DPI; сочетания 22–24. Эти части не объявлены PASS.
 
 Обнаруженные продуктовые дефекты этого батча исправлены и имеют регрессии. Оставшаяся квалификация и analyzer backlog явно отделены от кода. F-III.1 не заморожен, следующий этап не начат.
 

@@ -23,7 +23,7 @@ Contain вписывает с пропорциями, Fill заполняет с
 
 Create Style создаёт общий стиль, назначаемый нескольким виджетам. Edit shared style меняет общие поддержанные свойства. Явное поле элемента — override, способный перекрыть стиль. Сравнивайте локальное и effective значение; Save сохраняет ссылку, а не только видимый результат.
 
-Для reusable редактируйте source-widget, на который ссылается экземпляр, а не просто корневой Canvas документа. Например, HUD/Pause ссылаются на Progress Bar `HealthBar` внутри `UI/HealthBar`. Локальные overrides и bindings экземпляра могут отличаться от источника.
+Для reusable редактируйте source-widget, на который ссылается экземпляр, а не просто корневой Canvas документа. Например, HUD/Pause ссылаются на Progress Bar `HealthBar` внутри `UI/HealthBar`. Локальные overrides и bindings экземпляра могут отличаться от источника. В стандартном UI Starter HUD использует points/maximum, а экземпляр Maximum Health в Pause — maximum/maximum. Поэтому полоса Pause остаётся полной при уроне игроку: она показывает максимальное, а не текущее здоровье.
 
 ## Bindings и actions
 
