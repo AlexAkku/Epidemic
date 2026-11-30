@@ -10,6 +10,16 @@
 - Постоянный native тест GraphSignalRoundtrip исполняет настоящий attached Prefab Graph: Event → Send UI Signal → modal Pause. Это не подмена прямым Session::Signal. Stop не меняет authoring.
 - Сохраняются принятые ранее исправления texture upload до Renderer::Begin, Button image/tint, Fit viewport, Flow click/hit-test/Undo и Enter commit.
 
+## Завершённый блок B1 — opacity и два dirty документа
+
+30 ноября 2026, базовый коммит `54d5e65`, образ `1fa41966a60d4d1abc320844c071cffc`, собственная QA-копия. **B1 CU PASS**, продуктовых дефектов не найдено; код и автотесты в этом блоке не менялись.
+
+- UI/QA Visual, Image mode 2: opacity 1→0.5 делает подложку/сетку видимой; 0 полностью скрывает изображение; Undo возвращает 0.5. Это визуальная проверка самого свойства opacity, отдельно от alpha PNG.
+- Visual оставлен dirty (revision 17, opacity=0.5). Во втором UI/QA Remaining перемещён Shared A: x/y 100/100→152/136, revision 19, dirty.
+- Закрытие только Remaining → Discard Document: Remaining после reopen возвращается к revision 14 и исходной позиции. Visual остаётся Unsaved, opacity=0.5, revision 17.
+- Visual сохранён, редактор штатно закрыт, запущен новым процессом. Visual показывает полупрозрачное изображение без dirty, Remaining — исходную позицию кнопки без отброшенной правки. Изоляция двух dirty UI Document и сохранение результата **CU PASS**.
+- Region/Nine Slice, reusable combined workflow и прочие оставшиеся части не затронуты. Их статусы не изменены.
+
 ## Проверки кода
 
 - Standalone Release / полный SDK smoke: **PASS, 291.13 s**, образ `8b25f28a5c77487bb3816bb25490185f`. Включает регрессии focused invalid Save/Escape, inherited native Font/Image, верхние Play/Stop во время Loading; GPU pixels, Fit и Flow no-dirty. Также 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned CEF после завершения.
@@ -26,9 +36,9 @@
 Использован [computer-use](C:/Users/Akku/.codex/plugins/cache/openai-bundled/computer-use/26.1120.50957/skills/computer-use/SKILL.md). CU выполнялся на образе `8b25f28a5c77487bb3816bb25490185f`. Проверялась собственная копия `.ai/fiii1-remaining-qa/Project.epidemicproj`; исходный проект владельца не менялся. Между UI-батчами управление прекращалось. Основной прогон — в развёрнутом окне 1920×1032.
 
 - **3 CU PASS:** modal false→true, смена документа Screen, Save/close/reopen сохраняют оба свойства. Use for Play запускает именно QA Controls; modal screen стоит на native tick 0. Прежние authoring/selection/drag/Undo не повторялись.
-- **9 CU PASS по подчастям:** Noto Sans/кириллица, Left/Center/Right, Wrap/Clip/Ellipsis, изменение fontSize; Contain даёт поля и круг, Fill обрезает края с сохранением круга, Stretch растягивает круг; half-alpha PNG смешивается с фоном. Node opacity, Nine Slice/Region остаются NOT RUN; alpha PNG не считается проверкой opacity.
+- **9 CU PASS по подчастям:** Noto Sans/кириллица, Left/Center/Right, Wrap/Clip/Ellipsis, изменение fontSize; Contain даёт поля и круг, Fill обрезает края с сохранением круга, Stretch растягивает круг; half-alpha PNG смешивается с фоном. Node opacity дополнительно CU PASS в блоке B1; Nine Slice/Region остаются NOT RUN.
 - **10/22 CU PASS по подчастям:** общий Style изменил оба Button, затем local fontSize первого=32 и новый shared fontSize=54 изменили только второй. Save завершился; значения 32/54 подтверждены новым backend процессом. Inherited NotoSans виден в picker. Reusable распространение проверено отдельно native projection, не объявлено полным CU workflow.
-- **11 CU PASS по подчастям:** invalid width блокирует Save; Cancel сохраняет вкладку/draft. Discard Document откатил перемещение только проверяемого UI Document; reopen вернул исходное положение. Другая попытка закрытия → Save All сохранила и закрыла вкладку. Focused Escape после исправления проверен реальным Swing SDK regression. Два одновременно dirty UI Document ещё не проверены.
+- **11 CU PASS по подчастям:** invalid width блокирует Save; Cancel сохраняет вкладку/draft. Discard Document откатил перемещение только проверяемого UI Document; reopen вернул исходное положение. Другая попытка закрытия → Save All сохранила и закрыла вкладку. Focused Escape после исправления проверен реальным Swing SDK regression. Два одновременно dirty UI Document дополнительно CU PASS в блоке B1.
 - **18 CU PASS по подчастям:** Slider drag за пределы clamp, release без залипания capture; Left меняет по step=5. Scroll View 160 с дочерним Text 500 прокручивается и обрезает содержимое; Shift+Tab возвращает предыдущую кнопку. Ранее принятые Input/Checkbox/Dropdown не повторялись. Реальный IME и удержание WASD при смене окна NOT RUN.
 - Верхние Play/Stop после фокуса native Slider: новая native session → Stop, entities=0, **CU PASS**. Ранее исправленная внутренняя Stop уже проходила retest.
 - Новый запуск сохранил Style, PNG и UI документы. После нового Play Slider/Scroll вернулись к исходным runtime значениям. Полный повтор MainMenu→HUD→Pause→Resume в новом процессе не выполнялся.
@@ -36,7 +46,7 @@
 
 ## Что ещё не принято
 
-Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): opacity/atlas; визуальный combined reusable workflow с bindings; изоляция двух dirty документов; GUI missing-reference и event route picker; сравнение runtime HUD/Inspector и отдельные отказы покупки/partial breakpoint; физический input/window/DPI; полный restart route и сочетания 22–24. Эти части не объявлены PASS.
+Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; визуальный combined reusable workflow с bindings; GUI missing-reference и event route picker; сравнение runtime HUD/Inspector и отдельные отказы покупки/partial breakpoint; физический input/window/DPI; полный restart route и сочетания 22–24. Эти части не объявлены PASS.
 
 Обнаруженные продуктовые дефекты этого батча исправлены и имеют регрессии. Оставшаяся квалификация и analyzer backlog явно отделены от кода. F-III.1 не заморожен, следующий этап не начат.
 
