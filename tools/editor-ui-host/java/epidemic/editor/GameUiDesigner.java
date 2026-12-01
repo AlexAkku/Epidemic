@@ -64,7 +64,7 @@ public final class GameUiDesigner implements AutoCloseable {
         var preview=new JComboBox<>(new String[]{"Mock Preview","Live Play"});preview.addActionListener(e->{livePreview=preview.getSelectedIndex()==1;mock=!livePreview;inspect();applyFrame();});if(identity.kind()==3)bar.add(preview);
         bar.add(button("Undo",()->global(7)));bar.add(button("Redo",()->global(8)));bar.add(button("Save",()->global(6)));
         if(identity.kind()==4)bar.add(button("Use for Play",()->submit("use")));
-        status.setPreferredSize(new Dimension(0,24));
+        status.setName("ui.document.status");status.setPreferredSize(new Dimension(0,24));
         root.add(bar,BorderLayout.NORTH);status.setBorder(BorderFactory.createEmptyBorder(3,8,3,8));root.add(status,BorderLayout.SOUTH);
         if(canvas!=null){outline.setMinimumSize(new Dimension(0,0));outline.setPreferredSize(new Dimension(230,360));canvas.setMinimumSize(new Dimension(0,0));root.add(canvas);installCanvas();}
         else root.add(new JScrollPane(flowCanvas));
@@ -109,8 +109,11 @@ public final class GameUiDesigner implements AutoCloseable {
             dto=incoming;
             if(!appliedModel.equals(dto.model())){appliedModel=dto.model();if(identity.kind()==3)document=GameUiModel.document(dto.model());else flow=GameUiModel.flow(dto.model());refreshTree();if(!editors.values().stream().anyMatch(Component::hasFocus))buildInspector();flowCanvas.repaint();}
             else updateFields();
-            applyFrame();status.setForeground(dto.problems().isEmpty()?Theme.SECONDARY:Theme.WARNING);
-            status.setText(dto.problems().isEmpty()?(reply.snapshot().playing()?"Authoring locked during Play":"Native document · drag commits one Undo step") : dto.problems().getFirst());
+            applyFrame();
+            var firstError=dto.problems().stream().filter(p->p.startsWith("Error ")).findFirst();
+            status.setForeground(firstError.isPresent()?Theme.ERROR:dto.problems().isEmpty()?Theme.SECONDARY:Theme.WARNING);
+            status.setText(firstError.orElseGet(()->dto.problems().isEmpty()?(reply.snapshot().playing()?"Authoring locked during Play":"Native document · drag commits one Undo step"):dto.problems().getFirst()));
+            status.setToolTipText(dto.problems().isEmpty()?null:String.join(" · ",dto.problems()));
         }catch(Exception e){problem(e);}
         else if(root.isShowing()&&(document==null&&flow==null||reply.snapshot().revision()!=requestedRevision))inspect();
     }

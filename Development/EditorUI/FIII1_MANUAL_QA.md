@@ -10,7 +10,7 @@
 | 9 | CU PASS: кириллица/align/overflow/fontSize, Contain/Fill/Stretch, alpha PNG | Opacity CU PASS (B1); остаток: Region/Nine Slice с атласом |
 | 10, 22 | CU: общий Style, local override, shared mutation; AUTO: другой процесс 32/54, reusable HUD/Pause + Undo/Save/Open с HUD bindings | Reusable CU PASS (B3), полный Style/override/image/new process CU PASS (B7); остатка нет |
 | 11 | CU: invalid Save/Cancel/Discard/Save-close; SDK: focused Escape/error border | Нет: изоляция двух dirty документов + новый процесс CU PASS (B1) |
-| 12 | AUTO: bounded OnEnter cycle и invalid ButtonClick reference; CU: warning dead-end | GUI удалённая ссылка UI Document и её восстановление |
+| 12 | AUTO: bounded OnEnter cycle и invalid ButtonClick reference; native deletion + SDK/CU missing-reference diagnostic/repair PASS (B9) | Нет; удаление подготовлено native командой, GUI repair пройден |
 | 13–17 | Базовый маршрут пройден ранее; AUTO: native Event/tick/modal/Step/authoring isolation, purchase/insufficient/cooldown | HUD/Inspector и session reset CU PASS (B2); Точный blocked-space/no-charge/no-spawn AUTO PASS (B5), partial publication AUTO PASS; visual partial breakpoint/Step Tick CU PASS (B6), остатка этих подчастей нет |
 | 18 | CU: Input/Checkbox/Dropdown, Shift+Tab, Slider clamp/release/step, Scroll clipping | Реальный IME; удержание gameplay input при смене окна |
 | 19, 23 | AUTO: настоящий Graph Send UI Signal → Pause; C# Health 100→86 → native UI Text = Runtime Inspector; неверный Two-way атомарно отвергнут | Native Graph route/scope CU PASS (B4); custom Signal → свой Screen/Input → Damage → modal/Resume/Stop CU PASS (B8). Остаток: managed route GUI |
@@ -20,17 +20,17 @@
 ## Сборка и копия
 
 ```powershell
-& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\5ff7ca81c51a40189b4d82f0e87d66b2\EpidemicEditor\EpidemicEditor.exe'
+& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\47ffbe15b3044afaaf84bec25585dba3\EpidemicEditor\EpidemicEditor.exe'
 ```
 
-Standalone Release / полный SDK smoke PASS, 274.11 s (B4). Скопируйте целиком `Samples/FIII_2D_Production_Demo`, включая `.epidemic`, в отдельную папку, откройте её `Project.epidemicproj`, разверните окно. Для runtime выберите штатный `UI/GameFlow` → Use for Play → Save. Собственные QA Flow могли назначать другой entry. Эталон не редактировать.
+Standalone Release / полный SDK smoke PASS, 293.70 s (B9). Скопируйте целиком `Samples/FIII_2D_Production_Demo`, включая `.epidemic`, в отдельную папку, откройте её `Project.epidemicproj`, разверните окно. Для runtime выберите штатный `UI/GameFlow` → Use for Play → Save. Собственные QA Flow могли назначать другой entry. Эталон не редактировать.
 
 ## Активный остаток — не повторять уже пройденные части
 
 1. **9: атлас.** Opacity 1/0.5/0, Undo и сохранение новым процессом уже CU PASS (B1), не повторять. Для Region/Nine Slice выберите реальный atlas region с подходящими границами, измените размер Image: углы сохраняют форму, центр растягивается. При отсутствии такого fixture честно отметьте NOT RUN.
 2. **10 и 22 завершены.** Reusable CU PASS (B3), Style + local32/shared54 + image на обоих Button + Save/new GUI process CU PASS (B7). У A с локальным appearance override Image назначен явно, B наследует Image общего Style. Текущая модель переопределяет appearance целиком; per-property наследование других полей этим тестом не заявляется. Повторять не нужно.
 3. **11: завершено, CU PASS (B1).** Discard второго dirty UI Document сохранил правку первого; Save и новый процесс сохранили только первую правку. Повторять не нужно.
-4. **12: missing reference.** В отдельной копии создайте UI Document и Screen, ссылающийся на него. Попробуйте удалить документ через Explorer: нужен явный отказ с reason либо missing-reference diagnostic. Восстановите через Undo/Restore или переназначьте Screen; диагностика исчезает после исправления. Не удаляйте единственную копию рабочих UI. OnEnter cycle уже покрыт native тестом, повтор не обязателен.
+4. **12 завершён (B9).** Native удаление UI Document → видимая CU missing-reference ошибка; переназначение Screen через Inspector → ошибка исчезла, Save clean. Добавлена SDK regression приоритета ошибки перед предупреждениями и очистки после repair. Повторять не нужно.
 5. **15/16 завершены.** Exact occupied purchase reason/no-charge/no-spawn AUTO PASS (B5), видимый отказ покупки CU пройден в B2. Partial publication AUTO PASS; визуальные HUD100/Inspector93 + partial badge, Step Tick →86/86 без badge CU PASS (B6). Эти проверки больше не повторять.
 6. **18/20/24: физический input/window.** В Game удерживайте WASD, переключитесь на другое окно и отпустите там; возврат не оставляет движение/кнопку зажатыми. Для IME используйте установленный метод с composition/commit/cancel; обычная вставка кириллицы его не заменяет. Вынесите UI Document/Flow в отдельное окно, переключите UI/Graph/Game: Palette/Inspector следуют активному документу, чужого viewport поверх окон нет. На Flow начните drag Screen и нажмите Escape до отпускания мыши: координаты/revision не меняются. Закройте отделённое окно, reopen. DPI 100/150% и другой монитор проверять только при реальной возможности, иначе NOT RUN. API Computer Use не позволяет выполнить endpoint вне текущего окна или клавишу во время удержания drag, поэтому эти действия пока не квалифицированы физически.
 7. **19: managed route.** Native Graph Event route/scope через GUI уже CU PASS (B4), не повторять. Custom Signal → собственный Screen/Input → Damage → modal/Resume/Stop целиком CU PASS (B8), пункт 23 закрыт. Осталась managed ветка: после Build & Register реально прикреплённого managed компонента выберите на Button Graph/C# Event, существующий route и Live Entity scope; в Play один клик должен вызвать один ожидаемый эффект. Managed read и несовместимый Two-way уже прошли AUTO; здесь проверяется пользовательский маршрут настройки.

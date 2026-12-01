@@ -2046,9 +2046,40 @@ public final class PlatformSession implements Disposable {
             var designer=uiViews.values().stream().filter(ui->ui.identity().id()==flow.id()).findFirst().orElseThrow();var canvas=named(designer.component(),"ui.flow.canvas");
             try{var model=epidemic.editor.GameUiModel.flow(bridge.latest().ui().model());var screen=model.screens().getLast();long revision=snapshot.revision();
                 for(int event:new int[]{MouseEvent.MOUSE_PRESSED,MouseEvent.MOUSE_RELEASED})canvas.dispatchEvent(new MouseEvent(canvas,event,System.currentTimeMillis(),0,(int)screen.x()+20,(int)screen.y()+20,1,false,MouseEvent.BUTTON1));
-                later(350,()->{require(snapshot.revision()==revision,"Selecting Flow screen changed native revision");FileEditorManager.getInstance(project).closeFile(documents.get("ui.flow:"+Long.toUnsignedString(flow.id())));record("PASS UI Flow palette and selection without authoring mutation");smokeGameFit(next);});
+                later(350,()->{require(snapshot.revision()==revision,"Selecting Flow screen changed native revision");FileEditorManager.getInstance(project).closeFile(documents.get("ui.flow:"+Long.toUnsignedString(flow.id())));record("PASS UI Flow palette and selection without authoring mutation");smokeMissingUiReference(next);});
             }catch(IOException error){throw new UncheckedIOException(error);}
         });
+    }
+    private void smokeMissingUiReference(Runnable next){
+        bridge.call(15,"3","UI/Deleted Reference Target").thenCompose(created->{
+            long target=created.snapshot().selection().document();
+            return bridge.call(15,"4","UI/Missing Reference Flow").thenCompose(flow->{
+                String id=Long.toUnsignedString(flow.snapshot().selection().document());
+                return bridge.call(44,"screen",id,Long.toUnsignedString(target),"Missing target","0")
+                    .thenCompose(added->bridge.call(35,"delete",Long.toUnsignedString(target)))
+                    .thenCompose(deleted->bridge.call(44,"inspect",id,"mock"));
+            });
+        }).whenComplete((reply,error)->edt(()->{
+            if(error!=null){failure(error);return;}
+            var flow=reply.snapshot().documents().stream().filter(d->d.id()==reply.ui().document()).findFirst().orElseThrow();openDocument(flow);
+            waitFor(()->ready()&&bridge.latest().ui().document()==flow.id()&&uiViews.values().stream().anyMatch(ui->ui.identity().id()==flow.id()),0,()->{
+                var designer=uiViews.values().stream().filter(ui->ui.identity().id()==flow.id()).findFirst().orElseThrow();
+                var label=(JLabel)named(designer.component(),"ui.document.status");
+                require(label!=null&&label.getText().contains("ui.screen_document_missing")&&label.getText().startsWith("Error "),"Missing UI reference error hidden by unrelated warning");
+                require(label.getToolTipText().contains("ui.flow_dead_end"),"Additional UI diagnostics lost");
+                try{
+                    var screen=epidemic.editor.GameUiModel.flow(bridge.latest().ui().model()).screens().getFirst();
+                    var replacement=snapshot.documents().stream().filter(d->d.kind()==3).findFirst().orElseThrow();
+                    bridge.call(44,"screen-set",Long.toUnsignedString(flow.id()),Long.toUnsignedString(screen.id()),"document",Long.toUnsignedString(replacement.id())).whenComplete((fixed,fixError)->edt(()->{
+                        if(fixError!=null){failure(fixError);return;}
+                        waitFor(()->ready()&&bridge.latest().ui().document()==flow.id()&&bridge.latest().ui().problems().stream().noneMatch(p->p.contains("ui.screen_document_missing")),0,()->{
+                            require(!label.getText().contains("ui.screen_document_missing")&&(label.getToolTipText()==null||!label.getToolTipText().contains("ui.screen_document_missing")),"Repaired reference retained stale diagnostic");
+                            FileEditorManager.getInstance(project).closeFile(documents.get("ui.flow:"+Long.toUnsignedString(flow.id())));record("PASS deleted UI Document reference visible ahead of warning; reassign clears diagnostic");smokeGameFit(next);
+                        });
+                    }));
+                }catch(IOException parseError){throw new UncheckedIOException(parseError);}
+            });
+        }));
     }
     private void smokeGameFit(Runnable next){
         var game=new epidemic.editor.RuntimeGameView((c,g,s,a,args)->CompletableFuture.failedFuture(new IOException("qualification has no runtime")));

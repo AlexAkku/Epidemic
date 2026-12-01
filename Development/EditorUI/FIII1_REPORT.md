@@ -86,6 +86,16 @@
 - Перед ручным событием Health=93 (начальная активация уже существующего damage Graph этой QA-копии). Один Damage 7 дал 86 в подписи Entity и Runtime Inspector. Modal Pause остановил native tick 3263; клик по видимой нижней Damage не изменил Health/tick. Продолжить вернул собственный экран с Игрокф и Health86, без отложенного повторного урона.
 - Stop: entities=0. Managed route GUI, atlas и физические input/window/DPI проверки остаются отдельным остатком.
 
+## Завершённый блок B9 — missing-reference diagnostic
+
+1 декабря 2026. **Пункт 12: native deletion + CU diagnostic/repair PASS**, новый образ `47ffbe15b3044afaaf84bec25585dba3`.
+
+- В отдельной QA-копии штатной native командой удалён UI Document, используемый Screen. Удаление через GUI отдельно не выполнялось. При reopen Flow найден дефект отображения: native ui.screen_document_missing уже присутствовал, но статус показывал только первое глобальное Warning ui.flow_dead_end.
+- В GameUiDesigner ошибки native DTO теперь имеют приоритет перед предупреждениями, отображаются красным; остальные сообщения доступны в подсказке. Validator и модель ссылок не менялись.
+- Постоянная SDK regression создаёт настоящий UI Document/Flow, удаляет target native командой, проверяет actual Swing status и дополнительные предупреждения; переназначает Screen и проверяет исчезновение ошибки из статуса и подсказки.
+- Standalone Release / полный SDK smoke **PASS, 293.70 s**; новый regression PASS, 100 preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned JCEF после завершения. Изменены только Java UI/test, native CTest и прежние analyzer diagnostics повторно не запускались.
+- CU retest нового образа: красный ui.screen_document_missing виден. В Inspector выбран UI/MainMenu вместо None, ошибка исчезла, остался независимый dead-end warning. Save вернул clean state. Исходный проект владельца не менялся.
+
 ## Проверки кода
 
 - Standalone Release / полный SDK smoke: **PASS, 291.13 s**, образ `8b25f28a5c77487bb3816bb25490185f`. Включает регрессии focused invalid Save/Escape, inherited native Font/Image, верхние Play/Stop во время Loading; GPU pixels, Fit и Flow no-dirty. Также 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned CEF после завершения.
@@ -112,7 +122,7 @@
 
 ## Что ещё не принято
 
-Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; GUI missing-reference и managed C# route; физический input/window/DPI и сочетание 24. HUD/Inspector, partial publication и сочетание 23 уже завершены B2/B6/B8, повтор не требуется. Непроверенные части не объявлены PASS.
+Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; managed C# route; физический input/window/DPI и сочетание 24. HUD/Inspector, partial publication, сочетание 23 и missing reference уже завершены B2/B6/B8/B9, повтор не требуется. Непроверенные части не объявлены PASS.
 
 Обнаруженные продуктовые дефекты этого батча исправлены и имеют регрессии. Оставшаяся квалификация и analyzer backlog явно отделены от кода. F-III.1 не заморожен, следующий этап не начат.
 
@@ -123,7 +133,7 @@
 Текущий проверенный EXE после финального ревью:
 
 ```powershell
-& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\5ff7ca81c51a40189b4d82f0e87d66b2\EpidemicEditor\EpidemicEditor.exe'
+& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\47ffbe15b3044afaaf84bec25585dba3\EpidemicEditor\EpidemicEditor.exe'
 ```
 
 Push не выполняется.
