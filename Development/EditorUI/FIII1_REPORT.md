@@ -4,6 +4,8 @@
 
 ## Исправления
 
+- Standalone больше не показывает встроенную SDK Project со служебным container вместо игрового Project Explorer. Reset panel layout явно показывает собственные группы.
+- Palette/Inspector выбираются по активному экземпляру FileEditor, включая floating Window и смену фокуса между двумя UI документами. Listener фокуса освобождается с сессией; закрытая view не удерживается активной ссылкой.
 - Escape в сфокусированном scalar-поле UI Inspector теперь возвращает native значение, убирает draft и красную рамку. Ранее refresh пропускал поле с фокусом: ошибочный текст оставался виден после логической отмены. Cancel drafts использует тот же явный refresh.
 - Font/Image picker показывает effective ресурс общего Style из уже существующего native Draw DTO. Java не вычисляет наследование стилей. DTO exposes существующие image/font fields, wire version и число полей не менялись. Preview разбирается один раз на picker, не на каждый ресурс списка.
 - Верхние Play/Stop допускают transient Loading после focus-loss input-reset/blur и используют существующую native runtime queue с проверками connection/generation/session/capabilities и script trust. Play сохраняет flush UI drafts. Второй игровой цикл или источник времени в Java не добавлен.
@@ -108,11 +110,21 @@
 
 Подготовительные helper FAIL (MSBuild XML namespace и запрещённые пробелы в region name) исправлены в disposable helper; production validator не ослаблялся. Эти FAIL не считаются qualification PASS.
 
-## Блок B12 — отдельное окно: исправление контекста в проверке
+## Завершённый блок B12 — отдельное окно и контекст
 
-Через штатное меню вкладки Open Tab in New Window физически открыто независимое окно UI с настоящими PNG/NineSlice. Native viewport не перекрывает foreground Graph в основном окне. **Найден дефект:** после переключения main Graph → floating UI Palette/Inspector остались Graph. Исправление активного FileEditor/focus и SDK regression выполняются; полного PASS20/24 пока нет. Escape при удерживаемом drag, gameplay held-key blur и mixed DPI не подменены обычным click/SDK HWND test.
+Через штатное меню вкладки Open Tab in New Window физически открыто независимое окно UI с PNG/NineSlice. Найден и исправлен дефект: после main Graph → floating UI Palette/Inspector оставались Graph. Теперь активный DocumentView учитывает выбор SDK FileEditor, focus его компонентов и активацию floating Window; UI tools берутся у этого экземпляра редактора, глобальный focus listener освобождается с PlatformSession, закрытие view очищает ссылку. Runtime clock/model и IPC не менялись.
+
+**CU retest PASS** на образе `7b31adc0e25744bda4cd8d2797fdffe0` с этим production fix: main Graph → floating Canvas возвращает UI tools; main QA Window Flow показывает Screen Inspector, возврат к floating Canvas показывает Image / Region NineSlice с сохранёнными width1323.0024/height346.9249; закрытие floating возвращает Flow Inspector. Foreground Graph не перекрывается native viewport. Atlas resize сохранён и прочитан новым процессом. Настройка/доработка SDK regression не меняла этот production fix; полного PASS20/24 из-за оставшихся физических подчастей нет.
+
+Проверены два подключённых монитора1920×1080, второй справа. Перенос окна к границе показал обрезание Computer Use capture по основному экрану; полностью наблюдаемое окно возвращено обратно. Запуск SystemSettings.exe для DPI закончился timeout/отсутствием targetable Settings; helper восстановлен. Масштаб Windows не менялся. Mixed DPI/полный второй монитор, Escape во время удерживаемого drag и gameplay held-key blur не объявлены PASS.
 
 Настроенные preload профили Windows: US00000409 и RU00000419. Composition IME профиль в этой конфигурации не подтверждён; проверка NOT RUN. Ничего не устанавливалось и языковые настройки не менялись.
+
+Финальная standalone Release упаковка/полный SDK smoke **PASS319.30 s**, образ `c4b2228854f144009cdfb4cb998ebc14`. Registered floating WindowListener regression восстанавливает собственные Palette/Inspector после main Game; сохранены missing-reference regression, 100 preview lifetimes, independent HWND/close/reopen, reconnect, shutdown surfaces=0, no fatal Platform diagnostics и отсутствие owned JCEF после завершения. Изменены только Java UI/test и документация; нового native кода в продукте нет. Два Java deprecation diagnostics относятся к прежним HttpConfigurable и Disposer.isDisposed, новые строки diagnostics не добавили. Native CTest и исторический clang-tidy backlog не запускались повторно и не переименованы в PASS.
+
+После завершения удалены пять промежуточных QA-образов этого блока: `9cefd98ec9f148ba979352079bae728a`, `dadd7e9274364848b37b2978928e03a5`, `7b31adc0e25744bda4cd8d2797fdffe0`, `a6ab9c8a123e409597a56911da31da7a`, `d1ff96374f6e4d02a5baf13688a353aa`. Подтверждено отсутствие всех пяти каталогов и наличие финального `c4b2228854f144009cdfb4cb998ebc14/EpidemicEditor/EpidemicEditor.exe`. QA-проекты для оставшихся ручных проверок сохранены.
+
+Подготовительные SDK прогоны были **FAIL**, не qualification PASS: timeout активации247.19/237.90 s, неподходящий межконтейнерный setCurrentWindow254.85 s, отложенная проверка исходного контекста248.43 s. Исправлен тест: openFile с конкретным основным EditorWindow, проверка Game в том же EDT-действии, вызов зарегистрированного WindowListener, проверка владельца обоих tools и восстановление двух UI surfaces перед прежним lifecycle сценарием. Физический переход отдельно подтверждён CU; кодовые criteria не ослаблялись.
 
 ## Проверки кода
 
@@ -125,7 +137,7 @@
 - Changed-file analysis: **FAIL**, не подавлен. Актуальная clangd database подготовлена; выбран изменённый game_ui_tests.cpp. Все 9 итоговых diagnostics расположены в неизменённых scene_state.h (signed bitwise), scene_composition.h (exception/noexcept), editor_commands.h и editor_project.h (exception escape). На добавленных строках теста diagnostics нет. Pipeline, allowlists и warnings-as-errors не изменены.
 - Ошибочные подготовительные прогоны не являются PASS: отсутствовавший фокус Inspector в первом SDK тесте; неактивированный Event нового Graph fixture; выбор Canvas вместо reusable source-widget и неверная интерпретация source_document в диагностическом helper; отсутствующий каталог architecture self-test. Исправлена подготовка, затем выполнены успешные прогоны выше.
 
-## Computer Use: только оставшийся функционал
+## Исходный Computer Use батч — до B1–B12
 
 Использован [computer-use](C:/Users/Akku/.codex/plugins/cache/openai-bundled/computer-use/26.1120.50957/skills/computer-use/SKILL.md). CU выполнялся на образе `8b25f28a5c77487bb3816bb25490185f`. Проверялась собственная копия `.ai/fiii1-remaining-qa/Project.epidemicproj`; исходный проект владельца не менялся. Между UI-батчами управление прекращалось. Основной прогон — в развёрнутом окне 1920×1032.
 
@@ -140,7 +152,7 @@
 
 ## Что ещё не принято
 
-Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; managed C# route; физический input/window/DPI и сочетание 24. HUD/Inspector, partial publication, сочетание 23 и missing reference уже завершены B2/B6/B8/B9, повтор не требуется. Непроверенные части не объявлены PASS.
+Владелец принял1,2,4,5,7,8; дефект6 исправлен и CU PASS. Atlas9, managed route19, custom Signal23, missing reference12, Style/reusable и dirty isolation завершены; повтор не требуется. Остались четыре физические подчасти исходных18/20/24: настоящий IME, удержанный gameplay input при blur, Escape до отпускания Flow drag, mixed DPI/полное отображение второго монитора. Точные действия и ограничения — в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md). Они не объявлены PASS.
 
 Обнаруженные продуктовые дефекты этого батча исправлены и имеют регрессии. Оставшаяся квалификация и analyzer backlog явно отделены от кода. F-III.1 не заморожен, следующий этап не начат.
 
@@ -151,7 +163,7 @@
 Текущий проверенный EXE после финального ревью:
 
 ```powershell
-& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\47ffbe15b3044afaaf84bec25585dba3\EpidemicEditor\EpidemicEditor.exe'
+& 'D:\MyProjects\Epidemic engine v2.0\Temp\U\verification-images\c4b2228854f144009cdfb4cb998ebc14\EpidemicEditor\EpidemicEditor.exe'
 ```
 
 Push не выполняется.

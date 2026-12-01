@@ -61,6 +61,7 @@ public final class PlatformSession implements Disposable {
     private Set<DocumentView> recoveryReaders=Set.of();
     private Rectangle recoveryBounds;
     private String context="",selectedPanel="scene.editor";
+    private DocumentView activeDocumentView;
     private DefaultActionGroup menu;
     private AnAction saveAction,saveAllAction,undoAction,redoAction,playAction,stopAction,playToggleAction;
     private javax.swing.Timer assetPoll;
@@ -150,11 +151,15 @@ public final class PlatformSession implements Disposable {
             @Override public void selectionChanged(FileEditorManagerEvent event){
                 VirtualFile file=event.getNewFile();String id=file==null?null:file.getUserData(PanelEditorProvider.PANEL);
                 if(file!=null&&file.getUserData(ScriptWorkspace.OWNER)!=null){selectedPanel="code.space";context("Code");}
-                if(id!=null&&!Objects.equals(file,event.getOldFile())){
-                    selectedPanel=id;context(Catalog.context(id));selectDocument(file);refreshUiTools();edt(PlatformSession.this::refreshUiTools);if(event.getNewEditor() instanceof PanelEditorProvider.Editor editor){var ui=uiViews.get(editor.view);if(ui!=null)ui.activate();}
+                if(id!=null&&event.getNewEditor() instanceof PanelEditorProvider.Editor editor){
+                    activateDocumentView(editor.view);
                 }
             }
         });
+        var focusManager=KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        java.beans.PropertyChangeListener editorFocus=event->{if(event.getNewValue() instanceof Component component)edt(()->views.stream().filter(view->SwingUtilities.isDescendingFrom(component,view.component())).findFirst().ifPresent(this::activateDocumentView));};
+        focusManager.addPropertyChangeListener("focusOwner",editorFocus);
+        com.intellij.openapi.util.Disposer.register(this,()->focusManager.removePropertyChangeListener("focusOwner",editorFocus));
         launcher();
         require(bridge==null&&tools==null,"Launcher created native workspace early");
         record("PASS Platform Launcher first; no native workspace/viewport before project choice");
@@ -486,6 +491,12 @@ public final class PlatformSession implements Disposable {
         }
         boolean initialDocuments=documents.isEmpty();
         JFrame frame=WindowManager.getInstance().getFrame(project);require(frame!=null,"No IntelliJ frame");
+        if(Boolean.getBoolean("epidemic.ui.standalone")){
+            // The SDK container is infrastructure, not the user's game project.
+            // A persisted IDE Project window can otherwise cover Navigation.
+            var ideProject=ToolWindowManager.getInstance(project).getToolWindow("Project");
+            if(ideProject!=null){ideProject.hide(null);ideProject.setAvailable(false,null);}
+        }
         if(initialDocuments){
             if(!smoke&&Boolean.getBoolean("epidemic.ui.standalone"))frame.setExtendedState(frame.getExtendedState()|Frame.MAXIMIZED_BOTH);
             else {frame.setExtendedState(Frame.NORMAL);frame.setSize(1280,800);}
@@ -585,10 +596,21 @@ public final class PlatformSession implements Disposable {
         // FileEditor creation precedes its registration in FileEditorManager. Resolve
         // by the active file identity as well as the Editor instance on that first turn.
         var manager=FileEditorManager.getInstance(project);var selected=manager.getSelectedEditor();
-        epidemic.editor.GameUiDesigner active=selected instanceof PanelEditorProvider.Editor editor?uiViews.get(editor.view):null;
+        epidemic.editor.GameUiDesigner active=activeDocumentView!=null&&activeDocumentView.component().isShowing()?uiViews.get(activeDocumentView):null;
+        if(active==null&&selected instanceof PanelEditorProvider.Editor editor)active=uiViews.get(editor.view);
         if(active==null){var file=documents.get(selectedPanel);active=uiViews.entrySet().stream().filter(e->e.getKey().file()==file).map(Map.Entry::getValue).findFirst().orElse(null);}
         if(active==null)return null;
         return id.equals("ui.palette")?active.palette():id.equals("ui.hierarchy")?active.hierarchy():active.inspector();
+    }
+    private void activateDocumentView(DocumentView view){
+        if(!views.contains(view)||!opened)return;
+        String id=view.file().getUserData(PanelEditorProvider.PANEL);if(id==null)return;
+        if(activeDocumentView==view&&selectedPanel.equals(id))return;
+        activeDocumentView=view;selectedPanel=id;context(Catalog.context(id));selectDocument(view.file());refreshUiTools();
+        var ui=uiViews.get(view);if(ui!=null)ui.activate();
+    }
+    private void activateWindowEditor(Window window){
+        views.stream().filter(view->view.component().isShowing()&&SwingUtilities.getWindowAncestor(view.component())==window).findFirst().ifPresent(this::activateDocumentView);
     }
     private void refreshUiTools(){if(bridge==null||bridge.latest()==null)return;if(tools!=null)tools.gameUi(bridge.latest().ui());for(var view:views)view.reader().gameUi(bridge.latest().ui());}
     private void installUi(DocumentView view,Bridge.DocumentKey identity){
@@ -627,6 +649,7 @@ public final class PlatformSession implements Disposable {
         var ui=uiViews.get(view);return ui!=null?ui.preferredFocus():graph == null ? view.component() : graph.preferredFocus();
     }
     public void release(DocumentView view){
+        if(activeDocumentView==view)activeDocumentView=null;
         scripts.releasePanel(view.component());
         views.remove(view);
         var ui=uiViews.remove(view);if(ui!=null)ui.close();
@@ -727,7 +750,7 @@ public final class PlatformSession implements Disposable {
             @Override public void windowOpened(WindowEvent event){originals.forEach(listener->listener.windowOpened(event));}
             @Override public void windowIconified(WindowEvent event){originals.forEach(listener->listener.windowIconified(event));}
             @Override public void windowDeiconified(WindowEvent event){originals.forEach(listener->listener.windowDeiconified(event));}
-            @Override public void windowActivated(WindowEvent event){originals.forEach(listener->listener.windowActivated(event));}
+            @Override public void windowActivated(WindowEvent event){originals.forEach(listener->listener.windowActivated(event));edt(()->activateWindowEditor(window));}
             @Override public void windowDeactivated(WindowEvent event){originals.forEach(listener->listener.windowDeactivated(event));}
         };
         originals.forEach(window::removeWindowListener);window.addWindowListener(guard);floatingGuards.put(window,new FloatingGuard(originals,guard));
@@ -1248,7 +1271,7 @@ public final class PlatformSession implements Disposable {
         playToggleAction.registerCustomShortcutSet(CustomShortcutSet.fromString("F8"),target,lifetime);
     }
     private void palette(){String[] labels=catalog.panels().stream().map(Catalog.Panel::label).toArray(String[]::new);Object chosen=JOptionPane.showInputDialog(WindowManager.getInstance().getFrame(project),"Panel","Find Panel",JOptionPane.PLAIN_MESSAGE,null,labels,labels[0]);if(chosen!=null)catalog.panels().stream().filter(p->p.label().equals(chosen)).findFirst().ifPresent(p->open(p.id()));}
-    private void resetPanels(){for(ToolWindow window:List.of(navigation,primary,secondary,bottom))window.setType(ToolWindowType.DOCKED,null);navigation.setAnchor(ToolWindowAnchor.LEFT,null);primary.setAnchor(ToolWindowAnchor.RIGHT,null);secondary.setAnchor(ToolWindowAnchor.RIGHT,null);secondary.setSplitMode(true,null);bottom.setAnchor(ToolWindowAnchor.BOTTOM,null);context="";context(Catalog.context(selectedPanel));}
+    private void resetPanels(){for(ToolWindow window:List.of(navigation,primary,secondary,bottom))window.setType(ToolWindowType.DOCKED,null);navigation.setAnchor(ToolWindowAnchor.LEFT,null);primary.setAnchor(ToolWindowAnchor.RIGHT,null);secondary.setAnchor(ToolWindowAnchor.RIGHT,null);secondary.setSplitMode(true,null);bottom.setAnchor(ToolWindowAnchor.BOTTOM,null);context="";context(Catalog.context(selectedPanel));navigation.show(null);primary.show(null);secondary.show(null);}
     private CompletableFuture<Void> savePanels(){Properties prefs=new Properties();prefs.setProperty("version","1");prefs.setProperty("selected",selectedPanel);prefs.setProperty("documents",String.join(",",documents.keySet()));for(var entry:groups.entrySet()){ToolWindow tool=entry.getValue();prefs.setProperty(entry.getKey()+".type",tool.getType().toString());prefs.setProperty(entry.getKey()+".anchor",tool.getAnchor().toString());prefs.setProperty(entry.getKey()+".split",Boolean.toString(tool.isSplitMode()));}
         return CompletableFuture.runAsync(()->{try{Files.createDirectories(profile);Path staging=Files.createTempFile(profile,"panels-",".tmp");try(Writer writer=Files.newBufferedWriter(staging)){prefs.store(writer,"Epidemic panel IDs; detailed editor split/window geometry is owned/persisted by IntelliJ in its SDK container");}try{Files.move(staging,profile.resolve("platform-panels.properties"),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}catch(AtomicMoveNotSupportedException e){Files.move(staging,profile.resolve("platform-panels.properties"),StandardCopyOption.REPLACE_EXISTING);}}catch(IOException e){throw new UncheckedIOException(e);}},io).whenComplete((v,e)->{if(e!=null)edt(()->failure(e));});}
     private void restorePanels(){CompletableFuture.supplyAsync(()->{Properties prefs=new Properties();try(Reader reader=Files.newBufferedReader(profile.resolve("platform-panels.properties"))){prefs.load(reader);if(!prefs.getProperty("version","").equals("1"))throw new IOException("Unknown panel preference version");return prefs;}catch(IOException e){throw new UncheckedIOException(e);}},io).whenComplete((prefs,error)->edt(()->{if(error!=null){failure(error);return;}try{for(String id:prefs.getProperty("documents","").split(","))if(catalog.contains(id))open(id);for(var entry:groups.entrySet()){ToolWindow tool=entry.getValue();String key=entry.getKey();tool.setType(ToolWindowType.valueOf(prefs.getProperty(key+".type","DOCKED")),null);tool.setAnchor(ToolWindowAnchor.fromText(prefs.getProperty(key+".anchor",tool.getAnchor().toString())),null);tool.setSplitMode(Boolean.parseBoolean(prefs.getProperty(key+".split","false")),null);}String selected=prefs.getProperty("selected","scene.editor");if(catalog.contains(selected))open(selected);}catch(Exception e){failure(e);resetPanels();}}));}
@@ -2009,7 +2032,7 @@ public final class PlatformSession implements Disposable {
                 waitFor(()->uiViews.values().stream().anyMatch(ui->ui.identity().id()==doc.id()&&ui.viewport()!=null&&ui.viewport().submittedFrames()>5&&ui.viewport().gameUiMetrics()[0]>0&&ui.viewport().gameUiMetrics()[1]==0)&&ready(),0,()->{
                     var first=uiViews.values().stream().filter(ui->ui.identity().id()==doc.id()).findFirst().orElseThrow();
                     require(first.viewport().result().startsWith("PASS"),"UI native renderer failed: "+first.viewport().result());
-                    smokeUiDraftDelete(first,()->inFloatingEditor(documents.get(panel),window->{
+                    smokeUiDraftDelete(first,()->inFloatingEditor(documents.get(panel),window->smokeFloatingUiContext(doc,window,()->{
                         waitFor(()->uiViews.values().stream().filter(ui->ui.identity().id()==doc.id()&&ui.viewport()!=null&&ui.viewport().submittedFrames()>5&&ui.viewport().gameUiMetrics()[0]>0&&ui.viewport().gameUiMetrics()[1]==0).count()>=2&&ready(),0,()->{
                             var peers=uiViews.values().stream().filter(ui->ui.identity().id()==doc.id()).toList();require(peers.size()>=2&&peers.stream().map(ui->ui.viewport().rootWindow()).distinct().count()>=2,"UI designer did not create independent HWNDs");
                             first.viewport().captureTo(output.resolve("fiii-ui-native.png").toString());
@@ -2021,10 +2044,31 @@ public final class PlatformSession implements Disposable {
                                 });
                             });
                         });
-                    }));
+                    })));
                 });
     }
+    private void smokeFloatingUiContext(Bridge.Document doc,Window window,Runnable next){
+        var manager=(com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl)FileEditorManager.getInstance(project);
+        var mainWindow=manager.getMainSplitters().getCurrentWindow();
+        var options=new com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions().withSelectAsCurrent(true).withRequestFocus(false);
+        manager.openFile(documents.get("game.view"),mainWindow,options);
+        var mainGame=views.stream().filter(view->"game.view".equals(view.file().getUserData(PanelEditorProvider.PANEL))&&view.component().isShowing()&&SwingUtilities.getWindowAncestor(view.component())==WindowManager.getInstance().getFrame(project)).findFirst().orElseThrow();
+        activateDocumentView(mainGame);
+        require(context.equals("Game"),"Main Game context not active before floating regression");
+        floatingGuards.get(window).guard().windowActivated(new WindowEvent(window,WindowEvent.WINDOW_ACTIVATED));
+        waitFor(()->context.equals("UI")&&activeDocumentView!=null&&SwingUtilities.getWindowAncestor(activeDocumentView.component())==window,0,()->{
+            var ui=uiViews.get(activeDocumentView);
+            require(ui!=null&&ui.identity().id()==doc.id()&&uiTool("ui.palette")==ui.palette()&&uiTool("ui.inspector")==ui.inspector(),"Floating focus retained main window context/Inspector");
+            record("PASS registered floating WindowListener restores UI Palette/Inspector after main Game context");
+            // The following two-surface lifetime test needs both UI tabs visible.
+            manager.openFile(documents.get("ui.canvas:"+Long.toUnsignedString(doc.id())),mainWindow,options);
+            views.stream().filter(view->view.file()==documents.get("ui.canvas:"+Long.toUnsignedString(doc.id()))&&SwingUtilities.getWindowAncestor(view.component())==WindowManager.getInstance().getFrame(project)).findFirst().ifPresent(this::activateDocumentView);
+            next.run();
+        });
+    }
     private void smokeNewUiOwner(Bridge.Document menu,Runnable next){
+        var ideProject=ToolWindowManager.getInstance(project).getToolWindow("Project");
+        require(ideProject==null||!ideProject.isAvailable(),"Standalone exposed SDK container Project instead of game Navigation");
         bridge.call(15,"3","UI/Manually Created").whenComplete((created,error)->edt(()->{
             if(error!=null){failure(error);return;}var document=created.snapshot().documents().stream().filter(d->d.id()==created.snapshot().selection().document()).findFirst().orElseThrow();openDocument(document);
             waitFor(()->ready()&&uiViews.values().stream().anyMatch(ui->ui.identity().id()==document.id()&&named(ui.palette(),"ui.palette.add")!=null)&&bridge.latest().ui().document()==document.id(),0,()->{
