@@ -2,14 +2,14 @@
 
 1 декабря 2026. **F-III.1-GATE: AWAITING MANUAL ACCEPTANCE. F-III.2 не начат.** Результаты кода, AUTO и Computer Use разделены в [отчёте](FIII1_REPORT.md).
 
-Остались подчасти **4 исходных пунктов: 9, 18, 20, 24**. Часть зависит от физических возможностей ввода/мониторов. Пункт19 завершён: разрешённое владельцем Trust подтверждено, штатная сборка и click effect CU PASS (B10).
+Остались подчасти **3 исходных пунктов: 18, 20, 24**. Часть зависит от физических возможностей ввода/мониторов. Пункт19 завершён: штатная сборка и click effect CU PASS (B10); atlas/Region/NineSlice9 CU PASS (B11).
 
 Принятые владельцем **1, 2, 4, 5, 7, 8** не повторять. Дефект **6** исправлен и CU PASS. Действия ниже относятся только к оставшимся подчастям; исходные номера сохранены в справочнике после активного списка.
 
 | Пункты | Подтверждено | Остаток |
 | --- | --- | --- |
 | 3 | CU PASS: authoring, selection/drag/Undo, modal/document, Save/reopen, Use for Play | Нет отдельного остатка базового сценария; комбинация 24 отдельно |
-| 9 | CU PASS: кириллица/align/overflow/fontSize, Contain/Fill/Stretch, alpha PNG | Opacity CU PASS (B1); остаток: Region/Nine Slice с атласом |
+| 9 | CU PASS: кириллица/align/overflow/fontSize, Contain/Fill/Stretch, alpha PNG, opacity B1, настоящий atlas Region/NineSlice с resize/Save/new process B11 | Нет |
 | 10, 22 | CU: общий Style, local override, shared mutation; AUTO: другой процесс 32/54, reusable HUD/Pause + Undo/Save/Open с HUD bindings | Reusable CU PASS (B3), полный Style/override/image/new process CU PASS (B7); остатка нет |
 | 11 | CU: invalid Save/Cancel/Discard/Save-close; SDK: focused Escape/error border | Нет: изоляция двух dirty документов + новый процесс CU PASS (B1) |
 | 12 | AUTO: bounded OnEnter cycle и invalid ButtonClick reference; native deletion + SDK/CU missing-reference diagnostic/repair PASS (B9) | Нет; удаление подготовлено native командой, GUI repair пройден |
@@ -29,8 +29,7 @@ Standalone Release / полный SDK smoke PASS, 293.70 s (B9). Скопиру�
 
 ## Активный остаток — не повторять уже пройденные части
 
-1. **9: атлас.** Opacity 1/0.5/0, Undo и сохранение новым процессом уже CU PASS (B1), не повторять. Для Region/Nine Slice выберите реальный atlas region с подходящими границами, измените размер Image: углы сохраняют форму, центр растягивается. При отсутствии такого fixture честно отметьте NOT RUN.
-2. **18/20/24: физический input/window.** В Game удерживайте WASD, переключитесь на другое окно и отпустите там; возврат не оставляет движение/кнопку зажатыми. Для IME используйте установленный метод с composition/commit/cancel; обычная кириллица его не заменяет. Вынесите UI Document/Flow в отдельное окно, переключите UI/Graph/Game: Palette/Inspector следуют активному документу, чужого viewport поверх окон нет. На Flow начните drag Screen и нажмите Escape до отпускания мыши: координаты/revision не меняются. Закройте отделённое окно, reopen. DPI 100/150% и другой монитор проверять только при реальной возможности, иначе NOT RUN. API Computer Use не позволяет выполнить endpoint вне текущего окна или клавишу во время удержания drag, поэтому эти действия пока не квалифицированы физически.
+1. **18/20/24: физический input/window.** В Game удерживайте WASD, переключитесь на другое окно и отпустите там; возврат не оставляет движение/кнопку зажатыми. Для IME используйте установленный метод с composition/commit/cancel; обычная кириллица его не заменяет. Independent UI window физически открыт через контекстное меню вкладки → Open Tab in New Window (также Shift+F4); найденное несовпадение Palette после возврата фокуса исправляется B12. На Flow начните drag Screen и нажмите Escape до отпускания мыши: координаты/revision не меняются. DPI100/150% и другой монитор проверять только при реальной возможности, иначе NOT RUN. API Computer Use не позволяет нажать клавишу посреди удерживаемого drag или удерживать WASD через отдельные действия, поэтому эти действия пока не квалифицированы физически.
 
 Сообщите номера подчастей и PASS/NOT RUN либо действие и фактический результат. Ни одна непроверенная среда не превращается в PASS по успешному SDK smoke.
 

@@ -96,20 +96,23 @@
 - Standalone Release / полный SDK smoke **PASS, 293.70 s**; новый regression PASS, 100 preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned JCEF после завершения. Изменены только Java UI/test, native CTest и прежние analyzer diagnostics повторно не запускались.
 - CU retest нового образа: красный ui.screen_document_missing виден. В Inspector выбран UI/MainMenu вместо None, ошибка исчезла, остался независимый dead-end warning. Save вернул clean state. Исходный проект владельца не менялся.
 
-## Сохранённый блок B10 — managed route: PARTIAL
-
-1 декабря 2026, образ B9, отдельная `.ai/fiii1-managed-gui-qa/Project.epidemicproj` на основе собственного AUTO fixture с compiled qa.Turret v2 и bound Health Text. Product code не менялся.
-
-- Через настоящий UI выбран Button Managed Damage → Graph / C# Event → Managed UI Runtime / Registered event 3. Live Entity scope автоматически выбран на Player, picker показывает сохранённые значения; Save clean. Эта часть CU PASS.
-- Play показал C# Rebuild Required: sources unverified/out of date. Запуск last-successful generation отменён; native session не стартовала. Затем Build → Build & Register C# открыл Trust Script Build. Запрос доверия не подтверждён: правила Computer Use запрещают действия на security permission requests. Диалог оставлен владельцу; security/trust metadata не редактировались и не обходились.
-- Поэтому GUI build и один click → C# Health effect **NOT RUN**, пункт 19 остаётся PARTIAL. Предыдущий AUTO native Graph → C# Health100→86 → native UI Text/Inspector PASS сохраняется, но не заменяет этот GUI остаток.
-- Для продолжения владелец подтверждает Trust Script Build в собственной QA-копии, дожидается успешного Build & Register, запускает Play → Game. Attached Graph с Input7 и C# ApplyDamage(amount*2) даёт managed Health86 при старте; один Managed Damage 14 должен дать72 и в bound Text, и в managed Health Inspector. Native editor.example.health/points — другое поле; его не использовать вместо qa.Turret/Health. Stop завершает session. При отказе build отметить actual diagnostic, не использовать last-successful generation для закрытия этого сценария.
-
-## Завершение B10 — managed route CU PASS
+## Завершённый блок B10 — managed route CU PASS
 
 1 декабря 2026, тот же образ B9. Владелец явно разрешил OK в Trust Script Build; запрос подтверждён через GUI. Штатный Build & Register создал новую generation, Play запустил её без last-successful fallback. Bound Text показал86; один Managed Damage14 дал72. В Runtime Inspector qa.Turret / Health=72, Range175; native editor.example.health/points=93 — отдельное поле. Перерисовка до native tick1403 не повторила событие. Stop на tick1812: entities=0. **Пункт19 CU PASS**, прежний Trust blocker снят. Text в disposable fixture обрезан из-за заданной fontSize48 при исходной высоте32, это не дефект layout.
 
-При запуске также обнаружена независимая проблема сохранённого SDK layout: встроенная панель Project со служебным container перекрыла Navigation, контекстные группы были скрыты. Reset panel layout и скрытие Project/активация Navigation восстановили UI; требуется исправить startup и закрепить regression перед завершением батча.
+## Блок B11 — Navigation и atlas
+
+1 декабря 2026. Найден конфликт сохранённого SDK layout: встроенная Project со служебным container перекрыла Navigation. В standalone эта инфраструктурная панель теперь недоступна, Reset panel layout явно показывает собственные группы. SDK regression проверяет unavailable Project. Standalone Release/полный SDK smoke **PASS399.22 s**, образ `9cefd98ec9f148ba979352079bae728a`. CU нового процесса: правильный Project Explorer, Scene Tools/Inspector, служебного Project нет.
+
+**Пункт9 CU PASS:** отдельный fixture создан через C++ ProjectFolder/CookProjectPng/SetSpriteSheet, проверено Save/Open native процессом (**PASS25.59 s**). Два UI Image на одном реальном region102 созданы через Bridge/Execute (**PASS2.93 s**); целиком новый GUI процесс загрузил PNG и region. Stretch растягивает углы, NineSlice сохраняет тонкую рамку и углы при resize800×240 до большего прямоугольника. Соседняя розовая половина atlas не попала ни в один Image. Save clean. Production renderer/model не менялись, новый публичный IPC не добавлен.
+
+Подготовительные helper FAIL (MSBuild XML namespace и запрещённые пробелы в region name) исправлены в disposable helper; production validator не ослаблялся. Эти FAIL не считаются qualification PASS.
+
+## Блок B12 — отдельное окно: исправление контекста в проверке
+
+Через штатное меню вкладки Open Tab in New Window физически открыто независимое окно UI с настоящими PNG/NineSlice. Native viewport не перекрывает foreground Graph в основном окне. **Найден дефект:** после переключения main Graph → floating UI Palette/Inspector остались Graph. Исправление активного FileEditor/focus и SDK regression выполняются; полного PASS20/24 пока нет. Escape при удерживаемом drag, gameplay held-key blur и mixed DPI не подменены обычным click/SDK HWND test.
+
+Настроенные preload профили Windows: US00000409 и RU00000419. Composition IME профиль в этой конфигурации не подтверждён; проверка NOT RUN. Ничего не устанавливалось и языковые настройки не менялись.
 
 ## Проверки кода
 
