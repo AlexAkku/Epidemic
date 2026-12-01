@@ -96,6 +96,15 @@
 - Standalone Release / полный SDK smoke **PASS, 293.70 s**; новый regression PASS, 100 preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned JCEF после завершения. Изменены только Java UI/test, native CTest и прежние analyzer diagnostics повторно не запускались.
 - CU retest нового образа: красный ui.screen_document_missing виден. В Inspector выбран UI/MainMenu вместо None, ошибка исчезла, остался независимый dead-end warning. Save вернул clean state. Исходный проект владельца не менялся.
 
+## Сохранённый блок B10 — managed route: PARTIAL
+
+1 декабря 2026, образ B9, отдельная `.ai/fiii1-managed-gui-qa/Project.epidemicproj` на основе собственного AUTO fixture с compiled qa.Turret v2 и bound Health Text. Product code не менялся.
+
+- Через настоящий UI выбран Button Managed Damage → Graph / C# Event → Managed UI Runtime / Registered event 3. Live Entity scope автоматически выбран на Player, picker показывает сохранённые значения; Save clean. Эта часть CU PASS.
+- Play показал C# Rebuild Required: sources unverified/out of date. Запуск last-successful generation отменён; native session не стартовала. Затем Build → Build & Register C# открыл Trust Script Build. Запрос доверия не подтверждён: правила Computer Use запрещают действия на security permission requests. Диалог оставлен владельцу; security/trust metadata не редактировались и не обходились.
+- Поэтому GUI build и один click → C# Health effect **NOT RUN**, пункт 19 остаётся PARTIAL. Предыдущий AUTO native Graph → C# Health100→86 → native UI Text/Inspector PASS сохраняется, но не заменяет этот GUI остаток.
+- Для продолжения владелец подтверждает Trust Script Build в собственной QA-копии, дожидается успешного Build & Register, запускает Play → Game. Attached Graph с Input7 и C# ApplyDamage(amount*2) даёт managed Health86 при старте; один Managed Damage 14 должен дать72 и в bound Text, и в managed Health Inspector. Native editor.example.health/points — другое поле; его не использовать вместо qa.Turret/Health. Stop завершает session. При отказе build отметить actual diagnostic, не использовать last-successful generation для закрытия этого сценария.
+
 ## Проверки кода
 
 - Standalone Release / полный SDK smoke: **PASS, 291.13 s**, образ `8b25f28a5c77487bb3816bb25490185f`. Включает регрессии focused invalid Save/Escape, inherited native Font/Image, верхние Play/Stop во время Loading; GPU pixels, Fit и Flow no-dirty. Также 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned CEF после завершения.
