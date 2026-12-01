@@ -68,6 +68,15 @@
 - Один Step Tick: tick 2, HUD и Inspector показывают 86, partial-пометка исчезла. Поэтому частичное состояние debugger не выдаётся за committed UI.
 - Stop: entities=0; редактор закрыт. Временный breakpoint принадлежит только отдельной QA-копии, проект владельца и основной sample не менялись.
 
+## Завершённый блок B7 — Style/override/image/new process
+
+1 декабря 2026, тот же standalone и собственная основная QA-копия. **Пункт 22 CU PASS**, product code не менялся.
+
+- В общий QA Shared native Style добавлен aspect.png. Button B наследует изображение; Button A с уже существующим локальным appearance override получил явный Image через UI picker. Оба рисуют настоящие PNG pixels и текст разного размера (local32/shared54, ранее подтверждённые native DTO).
+- Save, полное завершение, новый GUI процесс и reopen UI/QA Remaining: обе текстуры и различие размеров текста сохранились, документ clean.
+- Зафиксирована гранулярность текущей модели: local appearance override перекрывает весь appearance; новое image общего Style не обязано проходить через этот override. Поэтому комбинированная проверка использует явный Image A и inherited Image B. Per-property appearance inheritance этим PASS не заявляется.
+- При настройке A на новом образе дополнительно визуально подтверждён B4: picker показывает QA Button Damage Event / Registered event 2 и правильный Player scope вместо None после reopen.
+
 ## Проверки кода
 
 - Standalone Release / полный SDK smoke: **PASS, 291.13 s**, образ `8b25f28a5c77487bb3816bb25490185f`. Включает регрессии focused invalid Save/Escape, inherited native Font/Image, верхние Play/Stop во время Loading; GPU pixels, Fit и Flow no-dirty. Также 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned CEF после завершения.
@@ -94,7 +103,7 @@
 
 ## Что ещё не принято
 
-Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; GUI missing-reference и managed C# route; сравнение runtime HUD/Inspector и  физический input/window/DPI; сочетания 22–24. Эти части не объявлены PASS.
+Владелец принял 1, 2, 4, 5, 7, 8; дефект 6 исправлен и CU PASS. Активный остаток и подробные действия находятся в [FIII1_MANUAL_QA](FIII1_MANUAL_QA.md): atlas; GUI missing-reference и managed C# route; сравнение runtime HUD/Inspector и  физический input/window/DPI; сочетания 23–24. Эти части не объявлены PASS.
 
 Обнаруженные продуктовые дефекты этого батча исправлены и имеют регрессии. Оставшаяся квалификация и analyzer backlog явно отделены от кода. F-III.1 не заморожен, следующий этап не начат.
 
