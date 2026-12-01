@@ -2,7 +2,7 @@
 
 1 декабря 2026. **F-III.1-GATE: AWAITING MANUAL ACCEPTANCE. F-III.2 не начат.** Результаты кода, AUTO и Computer Use разделены в [отчёте](FIII1_REPORT.md).
 
-Остались подчасти **5 исходных пунктов: 9, 18, 19, 20, 24**. Для удобства они сгруппированы в три действия ниже. Часть зависит от физических возможностей ввода/мониторов; 19 остановлен на Trust Script Build, а не объявлен PASS.
+Остались подчасти **4 исходных пунктов: 9, 18, 20, 24**. Часть зависит от физических возможностей ввода/мониторов. Пункт19 завершён: разрешённое владельцем Trust подтверждено, штатная сборка и click effect CU PASS (B10).
 
 Принятые владельцем **1, 2, 4, 5, 7, 8** не повторять. Дефект **6** исправлен и CU PASS. Действия ниже относятся только к оставшимся подчастям; исходные номера сохранены в справочнике после активного списка.
 
@@ -15,7 +15,7 @@
 | 12 | AUTO: bounded OnEnter cycle и invalid ButtonClick reference; native deletion + SDK/CU missing-reference diagnostic/repair PASS (B9) | Нет; удаление подготовлено native командой, GUI repair пройден |
 | 13–17 | Базовый маршрут пройден ранее; AUTO: native Event/tick/modal/Step/authoring isolation, purchase/insufficient/cooldown | HUD/Inspector и session reset CU PASS (B2); Точный blocked-space/no-charge/no-spawn AUTO PASS (B5), partial publication AUTO PASS; visual partial breakpoint/Step Tick CU PASS (B6), остатка этих подчастей нет |
 | 18 | CU: Input/Checkbox/Dropdown, Shift+Tab, Slider clamp/release/step, Scroll clipping | Реальный IME; удержание gameplay input при смене окна |
-| 19, 23 | AUTO: настоящий Graph Send UI Signal → Pause; C# Health 100→86 → native UI Text = Runtime Inspector; неверный Two-way атомарно отвергнут | Native route CU PASS (B4), combined Signal CU PASS (B8), managed route/scope/Save CU PASS (B10). Остаток 19: Trust Script Build владельцем → build и click effect |
+| 19, 23 | AUTO: native Signal и managed binding; CU: native route B4, combined Signal B8, managed route/scope/Save/штатный Build & Register/click86→72 и Inspector72/Stop B10 | Нет |
 | 20, 24 | SDK: independent HWND/reopen/lifecycle; CU: Flow selection/drag/Undo | Физический вынос/переключение документа и Escape во время удерживаемого drag; DPI/монитор |
 | 21 | Новый процесс сохранил UI/Style/PNG, runtime controls reset | Нет: полный маршрут новым процессом + session reset CU PASS (B2) |
 
@@ -31,7 +31,6 @@ Standalone Release / полный SDK smoke PASS, 293.70 s (B9). Скопиру�
 
 1. **9: атлас.** Opacity 1/0.5/0, Undo и сохранение новым процессом уже CU PASS (B1), не повторять. Для Region/Nine Slice выберите реальный atlas region с подходящими границами, измените размер Image: углы сохраняют форму, центр растягивается. При отсутствии такого fixture честно отметьте NOT RUN.
 2. **18/20/24: физический input/window.** В Game удерживайте WASD, переключитесь на другое окно и отпустите там; возврат не оставляет движение/кнопку зажатыми. Для IME используйте установленный метод с composition/commit/cancel; обычная кириллица его не заменяет. Вынесите UI Document/Flow в отдельное окно, переключите UI/Graph/Game: Palette/Inspector следуют активному документу, чужого viewport поверх окон нет. На Flow начните drag Screen и нажмите Escape до отпускания мыши: координаты/revision не меняются. Закройте отделённое окно, reopen. DPI 100/150% и другой монитор проверять только при реальной возможности, иначе NOT RUN. API Computer Use не позволяет выполнить endpoint вне текущего окна или клавишу во время удержания drag, поэтому эти действия пока не квалифицированы физически.
-3. **19: managed route.** В отдельной `.ai/fiii1-managed-gui-qa/Project.epidemicproj` уже через GUI выбран и сохранён Managed UI Runtime / Registered event3, scope Player (B10). Сейчас открыт Trust Script Build после Build → Build & Register C#. Подтвердите доверие самостоятельно, дождитесь успешной сборки; затем Play → Game. Ожидается bound Text86 после начальной активации attached Graph; один Managed Damage14 →72. Сверьте с managed qa.Turret/Health в Runtime Inspector, а не с отдельным native editor.example.health/points. Перерисовка не наносит повторный урон; Stop завершает сессию. При build error нужен actual diagnostic; last-successful generation не закрывает проверку новой сборки. Если окно уже закрыто, откройте эту QA-копию и повторите только Build & Register/Play. Custom Signal/modal23 уже CU PASS (B8), повторять не нужно.
 
 Сообщите номера подчастей и PASS/NOT RUN либо действие и фактический результат. Ни одна непроверенная среда не превращается в PASS по успешному SDK smoke.
 

@@ -105,6 +105,12 @@
 - Поэтому GUI build и один click → C# Health effect **NOT RUN**, пункт 19 остаётся PARTIAL. Предыдущий AUTO native Graph → C# Health100→86 → native UI Text/Inspector PASS сохраняется, но не заменяет этот GUI остаток.
 - Для продолжения владелец подтверждает Trust Script Build в собственной QA-копии, дожидается успешного Build & Register, запускает Play → Game. Attached Graph с Input7 и C# ApplyDamage(amount*2) даёт managed Health86 при старте; один Managed Damage 14 должен дать72 и в bound Text, и в managed Health Inspector. Native editor.example.health/points — другое поле; его не использовать вместо qa.Turret/Health. Stop завершает session. При отказе build отметить actual diagnostic, не использовать last-successful generation для закрытия этого сценария.
 
+## Завершение B10 — managed route CU PASS
+
+1 декабря 2026, тот же образ B9. Владелец явно разрешил OK в Trust Script Build; запрос подтверждён через GUI. Штатный Build & Register создал новую generation, Play запустил её без last-successful fallback. Bound Text показал86; один Managed Damage14 дал72. В Runtime Inspector qa.Turret / Health=72, Range175; native editor.example.health/points=93 — отдельное поле. Перерисовка до native tick1403 не повторила событие. Stop на tick1812: entities=0. **Пункт19 CU PASS**, прежний Trust blocker снят. Text в disposable fixture обрезан из-за заданной fontSize48 при исходной высоте32, это не дефект layout.
+
+При запуске также обнаружена независимая проблема сохранённого SDK layout: встроенная панель Project со служебным container перекрыла Navigation, контекстные группы были скрыты. Reset panel layout и скрытие Project/активация Navigation восстановили UI; требуется исправить startup и закрепить regression перед завершением батча.
+
 ## Проверки кода
 
 - Standalone Release / полный SDK smoke: **PASS, 291.13 s**, образ `8b25f28a5c77487bb3816bb25490185f`. Включает регрессии focused invalid Save/Escape, inherited native Font/Image, верхние Play/Stop во время Loading; GPU pixels, Fit и Flow no-dirty. Также 100 UI preview lifetimes, independent HWND/reopen, reconnect, shutdown surfaces=0 и отсутствие owned CEF после завершения.
